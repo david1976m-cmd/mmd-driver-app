@@ -2,7 +2,7 @@
   "expo": {
     "name": "MatchMyDriver",
     "slug": "o0a58vl35ekhy9mymjl38",
-    "version": "1.2.20",
+    "version": "1.2.21",
     "orientation": "default",
     "icon": "./assets/images/icon.png",
     "scheme": "matchmydriver",
@@ -22,7 +22,7 @@
         "CFBundleName": "MatchMyDriver",
         "ITSAppUsesNonExemptEncryption": false
       },
-      "runtimeVersion": "1.2.20"
+      "runtimeVersion": "1.2.21"
     },
     "android": {
       "adaptiveIcon": {
@@ -32,7 +32,7 @@
       "package": "com.matchmydriver.driverapp",
       "versionCode": 10,
       "googleServicesFile": "./google-services.json",
-      "runtimeVersion": "1.2.20",
+      "runtimeVersion": "1.2.21",
       "permissions": [
         "android.permission.RECEIVE_BOOT_COMPLETED",
         "android.permission.WAKE_LOCK"
