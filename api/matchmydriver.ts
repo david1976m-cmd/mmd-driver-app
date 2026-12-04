@@ -1,4 +1,12 @@
-import type { ApiErrorPayload, BidRequest, BidResult, Driver, DriverSession, RideAssignment } from "@/types/matchmydriver";
+import type {
+  ApiErrorPayload,
+  AssignedRideSummary,
+  BidRequest,
+  BidResult,
+  Driver,
+  DriverSession,
+  RideAssignment,
+} from "@/types/matchmydriver";
 
 const API_BASE_URL = (
   process.env.EXPO_PUBLIC_API_BASE_URL ?? "https://matchmydriver.com"
@@ -17,6 +25,7 @@ const endpointCandidates = {
    "/wp-json/mmd/v1/driver/rides",
    "/api/driver/rides",
  ],
+  assignedRides: ["/api/driver/assigned-rides"],
  bid: (rideId: string): string[] => [
    `/api/rides/${rideId}/bid`,
    `/wp-json/matchmydriver/v1/driver/rides/${rideId}/bid`,
@@ -405,6 +414,28 @@ function toRide(raw: RawRide): RideAssignment {
  };
 }
 
+function toAssignedRideSummary(raw: RawRide): AssignedRideSummary {
+  const rawId = raw.id ?? raw.ride_id ?? raw.opdracht_id ?? raw.assignment_number ?? raw.reference;
+  const reference = raw.reference ?? raw.assignment_number ?? (rawId ? `RA-${String(rawId)}` : "Rit");
+  const datePart = raw.ride_date ?? raw.date;
+  const timePart = raw.ride_time ?? raw.time;
+  const combinedDateTime = datePart && timePart
+    ? `${datePart}T${timePart}`
+    : datePart ?? timePart;
+  const pickupAt = raw.pickupAt ?? raw.pickup_at ?? combinedDateTime;
+
+  // Explicit allowlist: do not read or return customer details, notes, or
+  // other raw API fields in the assigned-rides model.
+  return {
+    id: String(rawId ?? reference),
+    reference,
+    pickupAddress: raw.pickupAddress ?? raw.pickup_address ?? raw.pickup_location ?? raw.pickup ?? raw.from ?? "Vertreklocatie onbekend",
+    destinationAddress: raw.destinationAddress ?? raw.destination_address ?? raw.dropoff_location ?? raw.destination ?? raw.to ?? "Bestemming onbekend",
+    pickupAt,
+    passengerCount: toNumber(raw.passengerCount ?? raw.passengers),
+  };
+}
+
 export const MatchMyDriverApi = {
  async login(email: string, password: string): Promise<DriverSession> {
    const payload = await requestFirst<LoginPayload>(endpointCandidates.login, {
@@ -420,6 +451,12 @@ export const MatchMyDriverApi = {
    const rawRides = Array.isArray(payload) ? payload : payload.data ?? payload.rides ?? payload.assignments ?? [];
    return rawRides.map(toRide);
  },
+
+  async getAssignedRides(token: string): Promise<AssignedRideSummary[]> {
+    const payload = await requestFirst<RidesPayload | RawRide[]>(endpointCandidates.assignedRides, { token });
+    const rawRides = Array.isArray(payload) ? payload : payload.data ?? payload.rides ?? payload.assignments ?? [];
+    return rawRides.map(toAssignedRideSummary);
+  },
 
  async bidOnRide(token: string, rideId: string, bid: BidRequest): Promise<BidResult> {
    return requestFirst<BidResult>(endpointCandidates.bid(rideId), {

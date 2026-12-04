@@ -53,6 +53,7 @@ import {
 } from "react-native-gesture-handler";
 
 import { MatchMyDriverApi } from "@/api/matchmydriver";
+import { AssignedRideCard } from "@/components/AssignedRideCard";
 import { RideCard } from "@/components/RideCard";
 import { palette } from "@/constants/colors";
 import { useAuth } from "@/contexts/auth-context";
@@ -62,7 +63,7 @@ import {
   type PushRegistrationState,
 } from "@/hooks/usePushRegistration";
 
-import type { BidResult, RideAssignment } from "@/types/matchmydriver";
+import type { AssignedRideSummary, BidResult, RideAssignment } from "@/types/matchmydriver";
 import { formatDurationMinutes, formatEuro, formatRideDate } from "@/utils/formatting";
 
 type ConfirmationData = {
@@ -264,6 +265,7 @@ function MarketplaceScreen({
   );
   const [confirmation, setConfirmation] = useState<ConfirmationData | null>(null);
   const [profileVisible, setProfileVisible] = useState<boolean>(false);
+  const [activeRideSection, setActiveRideSection] = useState<"open" | "assigned">("open");
 
   const ridesQuery = useQuery({
     queryKey: ["driver-rides", session?.driver.id],
@@ -273,7 +275,17 @@ function MarketplaceScreen({
     },
     enabled: Boolean(session),
     retry: 1,
-    refetchInterval: pushEnabled ? 60_000 : false,
+    refetchInterval: activeRideSection === "open" && pushEnabled ? 60_000 : false,
+  });
+
+  const assignedRidesQuery = useQuery({
+    queryKey: ["driver-assigned-rides", session?.driver.id],
+    queryFn: async (): Promise<AssignedRideSummary[]> => {
+      if (!session) return [];
+      return MatchMyDriverApi.getAssignedRides(session.token);
+    },
+    enabled: Boolean(session) && activeRideSection === "assigned",
+    retry: 1,
   });
 
 
@@ -362,8 +374,18 @@ function MarketplaceScreen({
           showsVerticalScrollIndicator={false}
           refreshControl={
             <RefreshControl
-              refreshing={ridesQuery.isRefetching && !ridesQuery.isLoading}
-              onRefresh={() => ridesQuery.refetch()}
+              refreshing={
+                activeRideSection === "open"
+                  ? ridesQuery.isRefetching && !ridesQuery.isLoading
+                  : assignedRidesQuery.isRefetching && !assignedRidesQuery.isLoading
+              }
+              onRefresh={() => {
+                if (activeRideSection === "open") {
+                  void ridesQuery.refetch();
+                } else {
+                  void assignedRidesQuery.refetch();
+                }
+              }}
               tintColor={palette.primary}
               colors={[palette.primary]}
             />
@@ -405,61 +427,160 @@ function MarketplaceScreen({
                 </Text>
               </View>
             </View>
-            <Text style={styles.heroTitle}>{rides.length} openstaande opdrachten</Text>
+            <Text style={styles.heroTitle}>
+              {activeRideSection === "open"
+                ? `${rides.length} openstaande opdrachten`
+                : `${assignedRidesQuery.data?.length ?? 0} toegewezen ritten`}
+            </Text>
             <Text style={styles.heroSubtitle}>
-              Bied met één druk op de knop. MatchMyDriver gebruikt uw bestaande chauffeursprofiel,
-              dus u vult geen contactgegevens opnieuw in.
+              {activeRideSection === "open"
+                ? "Bied met één druk op de knop. MatchMyDriver gebruikt uw bestaande chauffeursprofiel, dus u vult geen contactgegevens opnieuw in."
+                : "Hier vindt u ritten die aan u zijn toegewezen. De volledige bevestiging en contactgegevens staan in uw e-mail."}
             </Text>
           </View>
 
-          {ridesQuery.isError ? (
-            <View style={styles.apiNotice}>
-              <Text style={styles.apiNoticeTitle}>Ritopdrachten niet bereikbaar</Text>
-              <Text style={styles.apiNoticeText}>
-                Er kon geen verbinding worden gemaakt met MatchMyDriver. Controleer uw
-                internetverbinding en trek de lijst naar beneden om het opnieuw te proberen.
-              </Text>
-            </View>
-          ) : null}
-
-          <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Beschikbare ritopdrachten</Text>
+          <View style={styles.rideSectionTabs}>
             <Pressable
               accessibilityRole="button"
-              onPress={() => ridesQuery.refetch()}
-              style={styles.refreshButton}
+              accessibilityState={{ selected: activeRideSection === "open" }}
+              onPress={() => setActiveRideSection("open")}
+              style={[
+                styles.rideSectionTab,
+                activeRideSection === "open" && styles.rideSectionTabActive,
+              ]}
             >
-              <RefreshCw size={15} color={palette.primary} />
-              <Text style={styles.refreshText}>Vernieuwen</Text>
+              <Text
+                style={[
+                  styles.rideSectionTabText,
+                  activeRideSection === "open" && styles.rideSectionTabTextActive,
+                ]}
+              >
+                Opdrachten
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ selected: activeRideSection === "assigned" }}
+              onPress={() => setActiveRideSection("assigned")}
+              style={[
+                styles.rideSectionTab,
+                activeRideSection === "assigned" && styles.rideSectionTabActive,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.rideSectionTabText,
+                  activeRideSection === "assigned" && styles.rideSectionTabTextActive,
+                ]}
+              >
+                Toegewezen
+              </Text>
             </Pressable>
           </View>
 
-          {ridesQuery.isLoading ? (
-            <View style={styles.loadingBox}>
-              <ActivityIndicator color={palette.primary} />
-              <Text style={styles.loadingText}>Ritopdrachten ophalen...</Text>
-            </View>
-          ) : rides.length === 0 ? (
-            <View style={styles.emptyBox}>
-              <CarFront size={36} color={palette.gray} />
-              <Text style={styles.emptyTitle}>Op dit moment geen openstaande ritten</Text>
-              <Text style={styles.emptyText}>
-                Zodra er een nieuwe ritopdracht wordt geplaatst, verschijnt deze hier en ontvangt u
-                een melding.
-              </Text>
-            </View>
+          {activeRideSection === "open" ? (
+            <>
+              {ridesQuery.isError ? (
+                <View style={styles.apiNotice}>
+                  <Text style={styles.apiNoticeTitle}>Ritopdrachten niet bereikbaar</Text>
+                  <Text style={styles.apiNoticeText}>
+                    Er kon geen verbinding worden gemaakt met MatchMyDriver. Controleer uw
+                    internetverbinding en probeer het opnieuw.
+                  </Text>
+                </View>
+              ) : null}
+
+              <View style={styles.sectionHeader}>
+                <Text style={styles.sectionTitle}>Beschikbare ritopdrachten</Text>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => void ridesQuery.refetch()}
+                  style={styles.refreshButton}
+                >
+                  <RefreshCw size={15} color={palette.primary} />
+                  <Text style={styles.refreshText}>Vernieuwen</Text>
+                </Pressable>
+              </View>
+
+              {ridesQuery.isLoading ? (
+                <View style={styles.loadingBox}>
+                  <ActivityIndicator color={palette.primary} />
+                  <Text style={styles.loadingText}>Ritopdrachten ophalen...</Text>
+                </View>
+              ) : rides.length === 0 ? (
+                <View style={styles.emptyBox}>
+                  <CarFront size={36} color={palette.gray} />
+                  <Text style={styles.emptyTitle}>Op dit moment geen openstaande ritten</Text>
+                  <Text style={styles.emptyText}>
+                    Zodra er een nieuwe ritopdracht wordt geplaatst, verschijnt deze hier en ontvangt u
+                    een melding.
+                  </Text>
+                </View>
+              ) : (
+                <View style={styles.rideList}>
+                  {rides.map((ride: RideAssignment) => (
+                    <RideCard
+                      key={ride.id}
+                      ride={ride}
+                      isResponding={bidMutation.isPending && selectedRide?.id === ride.id}
+                      onView={openRide}
+                      onRespond={openRide}
+                    />
+                  ))}
+                </View>
+              )}
+            </>
           ) : (
-            <View style={styles.rideList}>
-              {rides.map((ride: RideAssignment) => (
-                <RideCard
-                  key={ride.id}
-                  ride={ride}
-                  isResponding={bidMutation.isPending && selectedRide?.id === ride.id}
-                  onView={openRide}
-                  onRespond={openRide}
-                />
-              ))}
-            </View>
+            <>
+              <View style={styles.assignedNotice}>
+                <Text style={styles.assignedNoticeText}>
+                  Bekijk uw e-mail voor de volledige bevestiging en contactgegevens. Deze gegevens staan niet in de app.
+                </Text>
+              </View>
+
+              {assignedRidesQuery.isError ? (
+                <View style={styles.apiNotice}>
+                  <Text style={styles.apiNoticeTitle}>Toegewezen ritten niet bereikbaar</Text>
+                  <Text style={styles.apiNoticeText}>
+                    De toegewezen ritten konden niet worden opgehaald. Controleer uw verbinding
+                    en probeer het opnieuw.
+                  </Text>
+                </View>
+              ) : null}
+
+              <View style={styles.sectionHeader}>
+                <Text style={styles.sectionTitle}>Toegewezen ritten</Text>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => void assignedRidesQuery.refetch()}
+                  style={styles.refreshButton}
+                >
+                  <RefreshCw size={15} color={palette.primary} />
+                  <Text style={styles.refreshText}>Vernieuwen</Text>
+                </Pressable>
+              </View>
+
+              {assignedRidesQuery.isLoading ? (
+                <View style={styles.loadingBox}>
+                  <ActivityIndicator color={palette.primary} />
+                  <Text style={styles.loadingText}>Toegewezen ritten ophalen...</Text>
+                </View>
+              ) : (assignedRidesQuery.data ?? []).length === 0 ? (
+                <View style={styles.emptyBox}>
+                  <CarFront size={36} color={palette.gray} />
+                  <Text style={styles.emptyTitle}>Nog geen toegewezen ritten</Text>
+                  <Text style={styles.emptyText}>
+                    Als MatchMyDriver een rit aan u toewijst, verschijnt die hier.
+                  </Text>
+                </View>
+              ) : (
+                <View style={styles.rideList}>
+                  {assignedRidesQuery.data?.map((ride) => (
+                    <AssignedRideCard key={ride.id} ride={ride} />
+                  ))}
+                </View>
+              )}
+            </>
           )}
         </ScrollView>
 
@@ -1297,6 +1418,39 @@ const styles = StyleSheet.create({
   },
   apiNoticeTitle: { color: palette.primary, fontWeight: "700", fontSize: 14 },
   apiNoticeText: { color: palette.gray, fontWeight: "500", fontSize: 13, lineHeight: 19 },
+  rideSectionTabs: {
+    flexDirection: "row",
+    gap: 8,
+    padding: 4,
+    borderRadius: 12,
+    backgroundColor: "#e9eef8",
+  },
+  rideSectionTab: {
+    flex: 1,
+    minHeight: 42,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 9,
+    paddingHorizontal: 10,
+  },
+  rideSectionTabActive: {
+    backgroundColor: palette.white,
+    shadowColor: "#1e3a8a",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08,
+    shadowRadius: 5,
+    elevation: 2,
+  },
+  rideSectionTabText: { color: palette.gray, fontSize: 14, fontWeight: "600" },
+  rideSectionTabTextActive: { color: palette.primary, fontWeight: "700" },
+  assignedNotice: {
+    backgroundColor: "#eef4ff",
+    borderColor: "#dbe7ff",
+    borderWidth: 1,
+    borderRadius: 10,
+    padding: 13,
+  },
+  assignedNoticeText: { color: palette.primary, fontSize: 13, lineHeight: 19, fontWeight: "600" },
   sectionHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 12 },
   sectionTitle: { color: palette.text, fontSize: 18, fontWeight: "700", letterSpacing: -0.2 },
   refreshButton: {

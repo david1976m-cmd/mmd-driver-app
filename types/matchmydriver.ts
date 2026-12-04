@@ -44,6 +44,15 @@ biddingClosesAt?: string;
 createdAt?: string;
 };
 
+export type AssignedRideSummary = {
+  id: string;
+  reference: string;
+  pickupAddress: string;
+  destinationAddress: string;
+  pickupAt?: string;
+  passengerCount?: number;
+};
+
 export type BidRequest = {
 bid_amount?: number;
 message?: string;
