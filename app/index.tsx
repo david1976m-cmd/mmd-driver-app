@@ -45,6 +45,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
+  GestureHandlerRootView,
   PanGestureHandler,
   PanGestureHandlerGestureEvent,
   PanGestureHandlerStateChangeEvent,
@@ -937,28 +938,29 @@ function ProfileSheet({
 
   return (
     <Modal animationType="slide" transparent visible={visible} onRequestClose={onClose}>
-      <Pressable style={styles.modalBackdrop} onPress={onClose} />
-      <PanGestureHandler
-        onGestureEvent={onGestureEvent}
-        onHandlerStateChange={onHandlerStateChange}
-        activeOffsetY={[-10, 10]}
-        failOffsetX={[-40, 40]}
-      >
-        <Animated.View
-          style={[
-            styles.profileSheet,
-            { transform: [{ translateY: translateY }] },
-          ]}
+      <GestureHandlerRootView style={styles.profileGestureRoot}>
+        <Pressable style={styles.modalBackdrop} onPress={onClose} />
+        <PanGestureHandler
+          onGestureEvent={onGestureEvent}
+          onHandlerStateChange={onHandlerStateChange}
+          activeOffsetY={[-10, 10]}
+          failOffsetX={[-40, 40]}
         >
-          <View style={styles.sheetHandle} />
-          <ScrollView
-            contentContainerStyle={styles.profileScrollContent}
-            showsVerticalScrollIndicator={false}
-            onScroll={(event) => {
-              scrollY.current = event.nativeEvent.contentOffset.y;
-            }}
-            scrollEventThrottle={16}
+          <Animated.View
+            style={[
+              styles.profileSheet,
+              { transform: [{ translateY: translateY }] },
+            ]}
           >
+            <View style={styles.sheetHandle} />
+            <ScrollView
+              contentContainerStyle={styles.profileScrollContent}
+              showsVerticalScrollIndicator={false}
+              onScroll={(event) => {
+                scrollY.current = event.nativeEvent.contentOffset.y;
+              }}
+              scrollEventThrottle={16}
+            >
         <Text style={styles.profileTitle}>Mijn profiel</Text>
 
         <View style={styles.profileAvatarWrap}>
@@ -1090,9 +1092,10 @@ function ProfileSheet({
           <LogOut size={19} color={palette.danger} />
           <Text style={styles.logoutText}>Uitloggen</Text>
         </Pressable>
-          </ScrollView>
-        </Animated.View>
-      </PanGestureHandler>
+            </ScrollView>
+          </Animated.View>
+        </PanGestureHandler>
+      </GestureHandlerRootView>
     </Modal>
   );
 }
@@ -1523,6 +1526,7 @@ const styles = StyleSheet.create({
   },
 
   // Profile sheet
+  profileGestureRoot: { flex: 1 },
   profileSheet: {
     backgroundColor: palette.white,
     borderTopLeftRadius: 20,
