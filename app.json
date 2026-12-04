@@ -30,7 +30,7 @@
         "backgroundColor": "#3b82f6"
       },
       "package": "com.matchmydriver.driverapp",
-      "versionCode": 9,
+      "versionCode": 10,
       "googleServicesFile": "./google-services.json",
       "runtimeVersion": "1.2.20",
       "permissions": [
@@ -57,7 +57,8 @@
             "targetSdkVersion": 36,
             "buildToolsVersion": "36.0.0",
             "enableShrinkResourcesInReleaseBuilds": true,
-            "enableMinifyInReleaseBuilds": true
+            "enableMinifyInReleaseBuilds": true,
+            "extraProguardRules": "-keep @interface expo.modules.kotlin.records.** { *; }"
           }
         }
       ],
