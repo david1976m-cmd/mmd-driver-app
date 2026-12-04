@@ -1,6 +1,6 @@
-import { BriefcaseBusiness, Clock3, MapPin, Users } from "lucide-react-native";
-import React, { memo } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { BriefcaseBusiness, Clock3, MapPin, Trash2, Users } from "lucide-react-native";
+import React, { memo, useState } from "react";
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 
 import { palette } from "@/constants/colors";
 import type { AssignedRideSummary } from "@/types/matchmydriver";
@@ -8,9 +8,23 @@ import { formatRideDate } from "@/utils/formatting";
 
 type AssignedRideCardProps = {
   ride: AssignedRideSummary;
+  isRemoving: boolean;
+  onRemove: () => Promise<void>;
 };
 
-function AssignedRideCardComponent({ ride }: AssignedRideCardProps) {
+function AssignedRideCardComponent({ ride, isRemoving, onRemove }: AssignedRideCardProps) {
+  const [isConfirmingRemoval, setIsConfirmingRemoval] = useState<boolean>(false);
+  const [removalError, setRemovalError] = useState<string | null>(null);
+
+  const confirmRemoval = async (): Promise<void> => {
+    setRemovalError(null);
+    try {
+      await onRemove();
+    } catch {
+      setRemovalError("De opdracht kon niet uit uw overzicht worden verwijderd. Probeer het opnieuw.");
+    }
+  };
+
   return (
     <View style={styles.card}>
       <View style={styles.header}>
@@ -18,7 +32,24 @@ function AssignedRideCardComponent({ ride }: AssignedRideCardProps) {
           <BriefcaseBusiness size={15} color={palette.primary} />
           <Text style={styles.referenceText}>Opdracht {ride.reference}</Text>
         </View>
-        <Text style={styles.status}>Toegewezen</Text>
+        <View style={styles.headerActions}>
+          <Text style={styles.status}>Toegewezen</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Verwijder opdracht ${ride.reference} uit uw overzicht`}
+            accessibilityHint="De rit blijft toegewezen op MatchMyDriver."
+            disabled={isRemoving}
+            hitSlop={8}
+            onPress={() => {
+              setRemovalError(null);
+              setIsConfirmingRemoval(true);
+            }}
+            style={styles.removeButton}
+            testID={`remove-assigned-ride-${ride.id}`}
+          >
+            <Trash2 size={19} color={isRemoving ? palette.textMuted : palette.danger} />
+          </Pressable>
+        </View>
       </View>
 
       <View style={styles.route}>
@@ -48,6 +79,40 @@ function AssignedRideCardComponent({ ride }: AssignedRideCardProps) {
           </View>
         ) : null}
       </View>
+
+      {isConfirmingRemoval ? (
+        <View style={styles.removeConfirmation}>
+          <Text style={styles.removeConfirmationTitle}>Uit dit app-overzicht verwijderen?</Text>
+          <Text style={styles.removeConfirmationText}>
+            Alleen op dit toestel verborgen. De rit blijft toegewezen op MatchMyDriver.
+          </Text>
+          {removalError ? <Text style={styles.removeError}>{removalError}</Text> : null}
+          <View style={styles.confirmationActions}>
+            <Pressable
+              accessibilityRole="button"
+              disabled={isRemoving}
+              onPress={() => setIsConfirmingRemoval(false)}
+              style={styles.confirmationButton}
+              testID={`cancel-remove-assigned-ride-${ride.id}`}
+            >
+              <Text style={styles.cancelText}>Annuleren</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              disabled={isRemoving}
+              onPress={() => void confirmRemoval()}
+              style={styles.confirmationButton}
+              testID={`confirm-remove-assigned-ride-${ride.id}`}
+            >
+              {isRemoving ? (
+                <ActivityIndicator size="small" color={palette.danger} />
+              ) : (
+                <Text style={styles.removeText}>Verwijderen</Text>
+              )}
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -74,6 +139,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 10,
   },
+  headerActions: { flexDirection: "row", alignItems: "center", gap: 6 },
+  removeButton: { minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" },
   reference: {
     flexDirection: "row",
     alignItems: "center",
@@ -96,4 +163,23 @@ const styles = StyleSheet.create({
   details: { flexDirection: "row", flexWrap: "wrap", gap: 12 },
   detail: { flexDirection: "row", alignItems: "center", gap: 6 },
   detailText: { color: palette.gray, fontSize: 13, fontWeight: "600" },
+  removeConfirmation: {
+    borderTopWidth: 1,
+    borderTopColor: palette.borderSoft,
+    paddingTop: 12,
+    gap: 7,
+  },
+  removeConfirmationTitle: { color: palette.text, fontSize: 14, fontWeight: "700" },
+  removeConfirmationText: { color: palette.gray, fontSize: 13, lineHeight: 18 },
+  removeError: { color: palette.danger, fontSize: 13, lineHeight: 18 },
+  confirmationActions: { flexDirection: "row", justifyContent: "flex-end", gap: 8, marginTop: 2 },
+  confirmationButton: {
+    minHeight: 40,
+    minWidth: 88,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 8,
+  },
+  cancelText: { color: palette.gray, fontSize: 14, fontWeight: "600" },
+  removeText: { color: palette.danger, fontSize: 14, fontWeight: "700" },
 });

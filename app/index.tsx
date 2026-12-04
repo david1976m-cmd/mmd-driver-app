@@ -62,6 +62,11 @@ import {
   usePushRegistration,
   type PushRegistrationState,
 } from "@/hooks/usePushRegistration";
+import {
+  dismissAssignedRideLocally,
+  loadDismissedAssignedRideIds,
+} from "@/services/assignedRideDismissalStore";
+import { filterDismissedAssignedRides } from "@/utils/assignedRideDismissals";
 
 import type { AssignedRideSummary, BidResult, RideAssignment } from "@/types/matchmydriver";
 import { formatDurationMinutes, formatEuro, formatRideDate } from "@/utils/formatting";
@@ -70,6 +75,12 @@ type ConfirmationData = {
   reference: string;
   amount: number | undefined;
   type: "bid" | "fixed";
+};
+
+type DismissedAssignedRideState = {
+  driverId: string | null;
+  rideIds: string[];
+  status: "loading" | "loaded" | "error";
 };
 
 export default function DriverAppScreen() {
@@ -258,6 +269,7 @@ function MarketplaceScreen({
   const { session } = useAuth();
   const { pushEnabled } = useNotificationPreferences();
   const queryClient = useQueryClient();
+  const driverId = session?.driver.id ?? null;
   const [selectedRide, setSelectedRide] = useState<RideAssignment | null>(null);
   const [bidAmount, setBidAmount] = useState<string>("");
   const [responseMessage, setResponseMessage] = useState<string>(
@@ -266,6 +278,39 @@ function MarketplaceScreen({
   const [confirmation, setConfirmation] = useState<ConfirmationData | null>(null);
   const [profileVisible, setProfileVisible] = useState<boolean>(false);
   const [activeRideSection, setActiveRideSection] = useState<"open" | "assigned">("open");
+  const [dismissedAssignedRideState, setDismissedAssignedRideState] =
+    useState<DismissedAssignedRideState>({
+      driverId: null,
+      rideIds: [],
+      status: "loading",
+    });
+  const [removingAssignedRideIds, setRemovingAssignedRideIds] = useState<string[]>([]);
+
+  const reloadDismissedAssignedRides = useCallback(async (): Promise<void> => {
+    if (!driverId) {
+      setDismissedAssignedRideState({ driverId: null, rideIds: [], status: "loading" });
+      return;
+    }
+
+    setDismissedAssignedRideState({ driverId, rideIds: [], status: "loading" });
+    try {
+      const rideIds = await loadDismissedAssignedRideIds(driverId);
+      setDismissedAssignedRideState((current) =>
+        current.driverId === driverId ? { driverId, rideIds, status: "loaded" } : current,
+      );
+    } catch {
+      setDismissedAssignedRideState((current) =>
+        current.driverId === driverId ? { driverId, rideIds: [], status: "error" } : current,
+      );
+    }
+  }, [driverId]);
+
+  useEffect(() => {
+    void reloadDismissedAssignedRides();
+  }, [reloadDismissedAssignedRides]);
+
+  const dismissedAssignedRideStatus =
+    dismissedAssignedRideState.driverId === driverId ? dismissedAssignedRideState.status : "loading";
 
   const ridesQuery = useQuery({
     queryKey: ["driver-rides", session?.driver.id],
@@ -288,7 +333,36 @@ function MarketplaceScreen({
     retry: 1,
   });
 
+  const visibleAssignedRides = useMemo<AssignedRideSummary[]>(() => {
+    return filterDismissedAssignedRides(
+      assignedRidesQuery.data ?? [],
+      dismissedAssignedRideState.driverId === driverId ? dismissedAssignedRideState.rideIds : [],
+    );
+  }, [assignedRidesQuery.data, dismissedAssignedRideState, driverId]);
 
+  const removeAssignedRideFromOverview = useCallback(async (rideId: string): Promise<void> => {
+    if (!driverId) {
+      throw new Error("Er is geen actieve chauffeursessie.");
+    }
+
+    setRemovingAssignedRideIds((current) =>
+      current.includes(rideId) ? current : [...current, rideId],
+    );
+    try {
+      const rideIds = await dismissAssignedRideLocally(driverId, rideId);
+      setDismissedAssignedRideState((current) =>
+        current.driverId === driverId
+          ? {
+              driverId,
+              rideIds: [...new Set([...current.rideIds, ...rideIds])],
+              status: "loaded",
+            }
+          : current,
+      );
+    } finally {
+      setRemovingAssignedRideIds((current) => current.filter((id) => id !== rideId));
+    }
+  }, [driverId]);
 
   const rides = useMemo<RideAssignment[]>(() => {
     const source = ridesQuery.data ?? [];
@@ -430,7 +504,9 @@ function MarketplaceScreen({
             <Text style={styles.heroTitle}>
               {activeRideSection === "open"
                 ? `${rides.length} openstaande opdrachten`
-                : `${assignedRidesQuery.data?.length ?? 0} toegewezen ritten`}
+                : dismissedAssignedRideStatus === "loaded"
+                  ? `${visibleAssignedRides.length} toegewezen ritten`
+                  : "Toegewezen ritten laden..."}
             </Text>
             <Text style={styles.heroSubtitle}>
               {activeRideSection === "open"
@@ -538,21 +614,14 @@ function MarketplaceScreen({
                 </Text>
               </View>
 
-              {assignedRidesQuery.isError ? (
-                <View style={styles.apiNotice}>
-                  <Text style={styles.apiNoticeTitle}>Toegewezen ritten niet bereikbaar</Text>
-                  <Text style={styles.apiNoticeText}>
-                    De toegewezen ritten konden niet worden opgehaald. Controleer uw verbinding
-                    en probeer het opnieuw.
-                  </Text>
-                </View>
-              ) : null}
-
               <View style={styles.sectionHeader}>
                 <Text style={styles.sectionTitle}>Toegewezen ritten</Text>
                 <Pressable
                   accessibilityRole="button"
-                  onPress={() => void assignedRidesQuery.refetch()}
+                  onPress={() => {
+                    void assignedRidesQuery.refetch();
+                    void reloadDismissedAssignedRides();
+                  }}
                   style={styles.refreshButton}
                 >
                   <RefreshCw size={15} color={palette.primary} />
@@ -560,23 +629,66 @@ function MarketplaceScreen({
                 </Pressable>
               </View>
 
-              {assignedRidesQuery.isLoading ? (
+              {dismissedAssignedRideStatus === "error" ? (
+                <View style={styles.apiNotice}>
+                  <Text style={styles.apiNoticeTitle}>Verwijderkeuzes niet geladen</Text>
+                  <Text style={styles.apiNoticeText}>
+                    De app kon uw persoonlijke overzicht niet herstellen. Probeer het opnieuw.
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => void reloadDismissedAssignedRides()}
+                    style={styles.refreshButton}
+                    testID="retry-dismissed-assigned-rides"
+                  >
+                    <RefreshCw size={15} color={palette.primary} />
+                    <Text style={styles.refreshText}>Opnieuw proberen</Text>
+                  </Pressable>
+                </View>
+              ) : assignedRidesQuery.isError ? (
+                <View style={styles.apiNotice}>
+                  <Text style={styles.apiNoticeTitle}>Toegewezen ritten niet bereikbaar</Text>
+                  <Text style={styles.apiNoticeText}>
+                    De toegewezen ritten konden niet worden opgehaald. Controleer uw verbinding
+                    en probeer het opnieuw.
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => void assignedRidesQuery.refetch()}
+                    style={styles.refreshButton}
+                  >
+                    <RefreshCw size={15} color={palette.primary} />
+                    <Text style={styles.refreshText}>Opnieuw proberen</Text>
+                  </Pressable>
+                </View>
+              ) : assignedRidesQuery.isLoading || dismissedAssignedRideStatus !== "loaded" ? (
                 <View style={styles.loadingBox}>
                   <ActivityIndicator color={palette.primary} />
                   <Text style={styles.loadingText}>Toegewezen ritten ophalen...</Text>
                 </View>
-              ) : (assignedRidesQuery.data ?? []).length === 0 ? (
+              ) : visibleAssignedRides.length === 0 ? (
                 <View style={styles.emptyBox}>
                   <CarFront size={36} color={palette.gray} />
-                  <Text style={styles.emptyTitle}>Nog geen toegewezen ritten</Text>
+                  <Text style={styles.emptyTitle}>
+                    {(assignedRidesQuery.data ?? []).length > 0
+                      ? "Geen ritten in uw overzicht"
+                      : "Nog geen toegewezen ritten"}
+                  </Text>
                   <Text style={styles.emptyText}>
-                    Als MatchMyDriver een rit aan u toewijst, verschijnt die hier.
+                    {(assignedRidesQuery.data ?? []).length > 0
+                      ? "De verwijderde ritten blijven toegewezen op MatchMyDriver."
+                      : "Als MatchMyDriver een rit aan u toewijst, verschijnt die hier."}
                   </Text>
                 </View>
               ) : (
                 <View style={styles.rideList}>
-                  {assignedRidesQuery.data?.map((ride) => (
-                    <AssignedRideCard key={ride.id} ride={ride} />
+                  {visibleAssignedRides.map((ride) => (
+                    <AssignedRideCard
+                      key={ride.id}
+                      isRemoving={removingAssignedRideIds.includes(ride.id)}
+                      onRemove={() => removeAssignedRideFromOverview(ride.id)}
+                      ride={ride}
+                    />
                   ))}
                 </View>
               )}
