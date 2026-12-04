@@ -30,7 +30,7 @@
         "backgroundColor": "#3b82f6"
       },
       "package": "com.matchmydriver.driverapp",
-      "versionCode": 10,
+      "versionCode": 11,
       "googleServicesFile": "./google-services.json",
       "runtimeVersion": "1.2.21",
       "permissions": [
@@ -58,7 +58,7 @@
             "buildToolsVersion": "36.0.0",
             "enableShrinkResourcesInReleaseBuilds": true,
             "enableMinifyInReleaseBuilds": true,
-            "extraProguardRules": "-keep @interface expo.modules.kotlin.records.** { *; }"
+            "extraProguardRules": "-keep @interface expo.modules.kotlin.records.** { *; }\n-keepclassmembers class * implements expo.modules.kotlin.records.Record {\n    @expo.modules.kotlin.records.Field <fields>;\n}\n-keep class * implements expo.modules.kotlin.records.Record { *; }"
           }
         }
       ],
