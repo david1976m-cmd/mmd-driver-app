@@ -30,7 +30,7 @@
         "backgroundColor": "#3b82f6"
       },
       "package": "com.matchmydriver.driverapp",
-      "versionCode": 11,
+      "versionCode": 12,
       "googleServicesFile": "./google-services.json",
       "runtimeVersion": "1.2.21",
       "permissions": [

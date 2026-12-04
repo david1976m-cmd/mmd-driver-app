@@ -1091,6 +1091,18 @@ function ProfileSheet({
 
   const translateY = useRef(new Animated.Value(0)).current;
   const scrollY = useRef(0);
+  const isDismissing = useRef(false);
+
+  useEffect(() => {
+    if (visible) {
+      isDismissing.current = false;
+      return;
+    }
+
+    translateY.setValue(0);
+    scrollY.current = 0;
+    isDismissing.current = false;
+  }, [translateY, visible]);
 
   const resetPosition = useCallback(() => {
     Animated.spring(translateY, {
@@ -1103,6 +1115,8 @@ function ProfileSheet({
 
   const onGestureEvent = useCallback(
     (event: PanGestureHandlerGestureEvent) => {
+      if (isDismissing.current) return;
+
       const { translationY } = event.nativeEvent;
       // Only allow dragging down; ignore upward swipes.
       if (translationY > 0 && scrollY.current <= 0) {
@@ -1115,20 +1129,34 @@ function ProfileSheet({
   const onHandlerStateChange = useCallback(
     (event: PanGestureHandlerStateChangeEvent) => {
       const { state, translationY, velocityY } = event.nativeEvent;
-      if (state !== State.END) return;
+      if (state !== State.END) {
+        if (
+          !isDismissing.current &&
+          (state === State.CANCELLED || state === State.FAILED)
+        ) {
+          resetPosition();
+        }
+        return;
+      }
+      if (isDismissing.current) return;
 
       const dismissThreshold = 120;
       const velocityThreshold = 500;
       const shouldDismiss = translationY > dismissThreshold || velocityY > velocityThreshold;
 
       if (shouldDismiss && scrollY.current <= 0) {
+        isDismissing.current = true;
         Animated.timing(translateY, {
           toValue: 800,
           useNativeDriver: true,
           duration: 200,
-        }).start(() => {
-          translateY.setValue(0);
-          onClose();
+        }).start(({ finished }) => {
+          if (finished) {
+            onClose();
+          } else {
+            isDismissing.current = false;
+            resetPosition();
+          }
         });
       } else {
         resetPosition();
@@ -1170,7 +1198,7 @@ function ProfileSheet({
   }, [pushState]);
 
   return (
-    <Modal animationType="slide" transparent visible={visible} onRequestClose={onClose}>
+    <Modal animationType="none" transparent visible={visible} onRequestClose={onClose}>
       <GestureHandlerRootView style={styles.profileGestureRoot}>
         <Pressable style={styles.modalBackdrop} onPress={onClose} />
         <PanGestureHandler
