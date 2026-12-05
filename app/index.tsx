@@ -41,6 +41,7 @@ import {
   Switch,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -712,8 +713,7 @@ function MarketplaceScreen({
           onClose={() => setConfirmation(null)}
         />
 
-        <ProfileSheet
-          visible={profileVisible}
+        {profileVisible ? <ProfileSheet
           name={session?.driver.name ?? "Chauffeur"}
           email={session?.driver.email ?? ""}
           phone={session?.driver.phone}
@@ -724,7 +724,7 @@ function MarketplaceScreen({
           retryPushRegistration={retryPushRegistration}
           onLogout={onLogout}
           onClose={() => setProfileVisible(false)}
-        />
+        /> : null}
       </SafeAreaView>
     </View>
   );
@@ -1054,7 +1054,6 @@ function ConfirmationOverlay({ confirmation, onClose }: ConfirmationOverlayProps
 }
 
 type ProfileSheetProps = {
-  visible: boolean;
   name: string;
   email: string;
   phone?: string;
@@ -1068,7 +1067,6 @@ type ProfileSheetProps = {
 };
 
 function ProfileSheet({
-  visible,
   name,
   email,
   phone,
@@ -1092,22 +1090,22 @@ function ProfileSheet({
   const translateY = useRef(new Animated.Value(0)).current;
   const scrollY = useRef(0);
   const isDismissing = useRef(false);
+  const { height: windowHeight } = useWindowDimensions();
 
+  // Unmount the entire sheet on close. Never reset a visible native modal
+  // while its separate Android window is still being removed.
   useEffect(() => {
-    if (visible) {
-      isDismissing.current = false;
-      return;
-    }
-
-    translateY.setValue(0);
-    scrollY.current = 0;
     isDismissing.current = false;
-  }, [translateY, visible]);
+    return () => {
+      isDismissing.current = true;
+      translateY.stopAnimation();
+    };
+  }, [translateY]);
 
   const resetPosition = useCallback(() => {
     Animated.spring(translateY, {
       toValue: 0,
-      useNativeDriver: true,
+      useNativeDriver: false,
       friction: 8,
       tension: 40,
     }).start();
@@ -1119,8 +1117,8 @@ function ProfileSheet({
 
       const { translationY } = event.nativeEvent;
       // Only allow dragging down; ignore upward swipes.
-      if (translationY > 0 && scrollY.current <= 0) {
-        translateY.setValue(translationY);
+      if (scrollY.current <= 0) {
+        translateY.setValue(Math.max(0, translationY));
       }
     },
     [translateY],
@@ -1129,6 +1127,10 @@ function ProfileSheet({
   const onHandlerStateChange = useCallback(
     (event: PanGestureHandlerStateChangeEvent) => {
       const { state, translationY, velocityY } = event.nativeEvent;
+      if (state === State.BEGAN) {
+        if (!isDismissing.current) translateY.stopAnimation();
+        return;
+      }
       if (state !== State.END) {
         if (
           !isDismissing.current &&
@@ -1142,27 +1144,25 @@ function ProfileSheet({
 
       const dismissThreshold = 120;
       const velocityThreshold = 500;
-      const shouldDismiss = translationY > dismissThreshold || velocityY > velocityThreshold;
+      const shouldDismiss = translationY > 0 &&
+        (translationY > dismissThreshold || velocityY > velocityThreshold);
 
       if (shouldDismiss && scrollY.current <= 0) {
         isDismissing.current = true;
         Animated.timing(translateY, {
-          toValue: 800,
-          useNativeDriver: true,
+          toValue: windowHeight,
+          useNativeDriver: false,
           duration: 200,
         }).start(({ finished }) => {
           if (finished) {
             onClose();
-          } else {
-            isDismissing.current = false;
-            resetPosition();
           }
         });
       } else {
         resetPosition();
       }
     },
-    [onClose, resetPosition, translateY],
+    [onClose, resetPosition, translateY, windowHeight],
   );
 
   const pushStateLabel = useMemo(() => {
@@ -1198,9 +1198,14 @@ function ProfileSheet({
   }, [pushState]);
 
   return (
-    <Modal animationType="none" transparent visible={visible} onRequestClose={onClose}>
+    <Modal animationType="none" transparent visible onRequestClose={onClose}>
       <GestureHandlerRootView style={styles.profileGestureRoot}>
-        <Pressable style={styles.modalBackdrop} onPress={onClose} />
+        <Pressable
+          accessibilityLabel="Profiel sluiten"
+          style={styles.profileBackdrop}
+          onPress={onClose}
+          testID="profile-backdrop"
+        />
         <PanGestureHandler
           onGestureEvent={onGestureEvent}
           onHandlerStateChange={onHandlerStateChange}
@@ -1217,6 +1222,8 @@ function ProfileSheet({
             <ScrollView
               contentContainerStyle={styles.profileScrollContent}
               showsVerticalScrollIndicator={false}
+              bounces={false}
+              overScrollMode="never"
               onScroll={(event) => {
                 scrollY.current = event.nativeEvent.contentOffset.y;
               }}
@@ -1820,7 +1827,11 @@ const styles = StyleSheet.create({
   },
 
   // Profile sheet
-  profileGestureRoot: { flex: 1 },
+  profileGestureRoot: { flex: 1, justifyContent: "flex-end" },
+  profileBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: "rgba(15,23,42,0.45)",
+  },
   profileSheet: {
     backgroundColor: palette.white,
     borderTopLeftRadius: 20,
