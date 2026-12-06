@@ -291,15 +291,12 @@ const styles = StyleSheet.create({
     lineHeight: 20,
   },
   footerRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 12,
+    gap: 10,
   },
   metaText: {
     color: palette.gray,
     fontSize: 12,
-    flex: 1,
+    lineHeight: 18,
   },
   actionButton: {
     minHeight: 46,
@@ -337,8 +334,10 @@ const styles = StyleSheet.create({
   },
   actionRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     gap: 8,
+    justifyContent: "flex-end",
   },
   viewButton: {
     flexDirection: "row",

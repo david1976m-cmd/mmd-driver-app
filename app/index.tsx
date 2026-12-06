@@ -45,6 +45,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
+  GestureHandlerRootView,
   PanGestureHandler,
   PanGestureHandlerGestureEvent,
   PanGestureHandlerStateChangeEvent,
@@ -519,6 +520,52 @@ function RideDetailSheet({
   onSubmit,
   onClose,
 }: RideDetailSheetProps) {
+  const translateY = useRef(new Animated.Value(0)).current;
+
+  const resetPosition = useCallback(() => {
+    Animated.spring(translateY, {
+      toValue: 0,
+      useNativeDriver: true,
+      friction: 8,
+      tension: 40,
+    }).start();
+  }, [translateY]);
+
+  const onHandleGestureEvent = useCallback(
+    (event: PanGestureHandlerGestureEvent) => {
+      const { translationY } = event.nativeEvent;
+      if (translationY > 0) {
+        translateY.setValue(translationY);
+      }
+    },
+    [translateY],
+  );
+
+  const onHandleStateChange = useCallback(
+    (event: PanGestureHandlerStateChangeEvent) => {
+      const { state, translationY, velocityY } = event.nativeEvent;
+      if (state === State.CANCELLED || state === State.FAILED) {
+        resetPosition();
+        return;
+      }
+      if (state !== State.END) return;
+
+      if (translationY > 100 || velocityY > 500) {
+        Animated.timing(translateY, {
+          toValue: 800,
+          useNativeDriver: true,
+          duration: 200,
+        }).start(({ finished }) => {
+          if (finished) onClose();
+          translateY.setValue(0);
+        });
+      } else {
+        resetPosition();
+      }
+    },
+    [onClose, resetPosition, translateY],
+  );
+
   return (
     <Modal
       animationType="slide"
@@ -526,15 +573,30 @@ function RideDetailSheet({
       visible={ride !== null}
       onRequestClose={onClose}
     >
-      <Pressable style={styles.modalBackdrop} onPress={onClose} />
-      <View style={styles.sheet}>
-        <View style={styles.sheetHandle} />
-
-        {ride ? (
-          <ScrollView
-            contentContainerStyle={styles.sheetContent}
-            showsVerticalScrollIndicator={false}
+      <GestureHandlerRootView style={styles.rideDetailModalRoot}>
+        <Pressable style={styles.rideDetailModalBackdrop} onPress={onClose} />
+        <Animated.View style={[styles.sheet, { transform: [{ translateY }] }]}>
+          <PanGestureHandler
+            onGestureEvent={onHandleGestureEvent}
+            onHandlerStateChange={onHandleStateChange}
+            activeOffsetY={10}
+            failOffsetX={[-40, 40]}
           >
+            <Animated.View
+              accessibilityLabel="Veeg omlaag om de ritdetails te sluiten"
+              style={styles.sheetDragArea}
+            >
+              <View style={styles.sheetHandle} />
+            </Animated.View>
+          </PanGestureHandler>
+
+          {ride ? (
+            <ScrollView
+              contentContainerStyle={styles.sheetContent}
+              keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+            >
             <View style={styles.sheetHeader}>
               <View style={styles.referencePill}>
                 <Text style={styles.referenceText}>{ride.reference}</Text>
@@ -749,9 +811,10 @@ function RideDetailSheet({
                 )}
               </Pressable>
             </View>
-          </ScrollView>
-        ) : null}
-      </View>
+            </ScrollView>
+          ) : null}
+        </Animated.View>
+      </GestureHandlerRootView>
     </Modal>
   );
 }
@@ -1324,6 +1387,15 @@ const styles = StyleSheet.create({
   },
   emptyTitle: { color: palette.text, fontSize: 17, fontWeight: "700", textAlign: "center" },
   emptyText: { color: palette.gray, textAlign: "center", lineHeight: 21, fontSize: 14, fontWeight: "500" },
+  rideDetailModalRoot: { flex: 1, justifyContent: "flex-end" },
+  rideDetailModalBackdrop: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: "rgba(15,23,42,0.45)",
+  },
   modalBackdrop: { flex: 1, backgroundColor: "rgba(15,23,42,0.45)" },
   sheet: {
     backgroundColor: palette.white,
@@ -1331,6 +1403,12 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 20,
     paddingTop: 10,
     maxHeight: "90%",
+  },
+  sheetDragArea: {
+    width: "100%",
+    height: 40,
+    alignItems: "center",
+    justifyContent: "center",
   },
   sheetContent: {
     paddingHorizontal: 20,
