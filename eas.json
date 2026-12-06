@@ -4,9 +4,9 @@
   },
   "build": {
     "production": {
-      "node": "20.19.4",
+      "node": "22.23.2",
       "android": {
-        "image": "sdk-54",
+        "image": "sdk-58",
         "buildType": "app-bundle"
       }
     }
