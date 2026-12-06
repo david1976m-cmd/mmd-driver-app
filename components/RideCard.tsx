@@ -16,9 +16,10 @@ type RideCardProps = {
 };
 
 function RideCardComponent({ ride, isResponding, onView, onRespond }: RideCardProps) {
+  const isAssigned = ride.status === "assigned";
   const primaryAction = ride.isFixedPrice ? "Interesse tonen" : "Bod plaatsen";
   const priceLabel = ride.isFixedPrice ? formatEuro(ride.fixedPrice) : "Bied nu";
-  const hasDeadline = Boolean(ride.biddingClosesAt);
+  const hasDeadline = !isAssigned && Boolean(ride.biddingClosesAt);
 
   const travelDurationLabel = ride.travelDuration ?? formatDurationMinutes(ride.durationMin);
 
@@ -27,9 +28,9 @@ function RideCardComponent({ ride, isResponding, onView, onRespond }: RideCardPr
       ride.distanceKm ? `${ride.distanceKm} km` : undefined,
       travelDurationLabel ? `${travelDurationLabel}` : undefined,
       ride.passengerCount ? `${ride.passengerCount} passagier${ride.passengerCount === 1 ? "" : "s"}` : undefined,
-      ride.bidsCount !== undefined ? `${ride.bidsCount} reacties` : undefined,
+      !isAssigned && ride.bidsCount !== undefined ? `${ride.bidsCount} reacties` : undefined,
     ].filter(Boolean),
-    [ride.bidsCount, ride.distanceKm, ride.passengerCount, travelDurationLabel],
+    [isAssigned, ride.bidsCount, ride.distanceKm, ride.passengerCount, travelDurationLabel],
   );
 
   const handleView = (): void => {
@@ -43,7 +44,7 @@ function RideCardComponent({ ride, isResponding, onView, onRespond }: RideCardPr
   };
 
   return (
-    <View style={[styles.card, ride.alreadyResponded && styles.cardResponded]}>
+    <View style={[styles.card, ride.alreadyResponded && !isAssigned && styles.cardResponded]}>
       <View style={styles.topRow}>
         <View style={styles.referencePill}>
           <BriefcaseBusiness size={14} color={palette.primary} />
@@ -54,6 +55,11 @@ function RideCardComponent({ ride, isResponding, onView, onRespond }: RideCardPr
             <View style={styles.urgentPill}>
               <Zap size={12} color={palette.accent} fill={palette.accent} />
               <Text style={styles.urgentText}>SPOED</Text>
+            </View>
+          ) : null}
+          {isAssigned ? (
+            <View style={styles.assignedPill}>
+              <Text style={styles.assignedText}>Toegewezen</Text>
             </View>
           ) : null}
           {ride.isStudentTransport ? (
@@ -93,10 +99,12 @@ function RideCardComponent({ ride, isResponding, onView, onRespond }: RideCardPr
           <Clock3 size={15} color={palette.gray} />
           <Text style={styles.infoText}>{formatRideDate(ride.pickupAt)}</Text>
         </View>
-        <View style={styles.infoItem}>
-          <Euro size={15} color={palette.gray} />
-          <Text style={styles.infoText}>{priceLabel}</Text>
-        </View>
+        {isAssigned && !ride.isFixedPrice ? null : (
+          <View style={styles.infoItem}>
+            <Euro size={15} color={palette.gray} />
+            <Text style={styles.infoText}>{priceLabel}</Text>
+          </View>
+        )}
         <View style={styles.infoItem}>
           <Users size={15} color={palette.gray} />
           <Text style={styles.infoText}>{ride.customerType}</Text>
@@ -104,11 +112,21 @@ function RideCardComponent({ ride, isResponding, onView, onRespond }: RideCardPr
         {hasDeadline ? <CountdownTimer deadline={ride.biddingClosesAt as string} compact /> : null}
       </View>
 
-      {ride.notes ? <Text style={styles.notes} numberOfLines={2}>{ride.notes}</Text> : null}
+      {!isAssigned && ride.notes ? <Text style={styles.notes} numberOfLines={2}>{ride.notes}</Text> : null}
 
       <View style={styles.footerRow}>
         <Text style={styles.metaText}>{meta.join(" · ")}</Text>
-        {ride.alreadyResponded ? (
+        {isAssigned ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Bekijk toegewezen rit ${ride.reference}`}
+            onPress={handleView}
+            style={({ pressed }) => [styles.viewButton, pressed && styles.viewButtonPressed]}
+          >
+            <Eye size={16} color={palette.primary} />
+            <Text style={styles.viewButtonText}>Bekijken</Text>
+          </Pressable>
+        ) : ride.alreadyResponded ? (
           <View style={styles.respondedButton}>
             <CheckCircle2 size={16} color={palette.success} />
             <Text style={styles.respondedText}>Al gereageerd</Text>
@@ -164,6 +182,13 @@ const styles = StyleSheet.create({
     opacity: 0.75,
     borderColor: "#d1fae5",
   },
+  assignedPill: {
+    backgroundColor: "#e8f8f3",
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  assignedText: { color: palette.success, fontSize: 12, fontWeight: "700" },
   topRow: {
     flexDirection: "row",
     justifyContent: "space-between",

@@ -277,6 +277,8 @@ type RawRide = Partial<RideAssignment> & {
  has_responded?: boolean | number | string;
  responded?: boolean | number | string;
  urgent?: boolean | number | string;
+ assignment_status?: string;
+ is_assigned?: boolean | number | string;
 };
 
 type LoginPayload = RawDriver & {
@@ -350,6 +352,12 @@ function toStringArray(value: unknown): string[] | undefined {
 function toRide(raw: RawRide): RideAssignment {
  const fixedPrice = toNumber(raw.fixedPrice ?? raw.fixed_price ?? raw.price);
  const rawId = raw.id ?? raw.ride_id ?? raw.opdracht_id ?? raw.reference;
+ const rawStatus = (raw.assignment_status ?? raw.status ?? "open").trim().toLowerCase();
+ const status = toBool(raw.is_assigned) || rawStatus === "assigned" || rawStatus === "toegewezen"
+   ? "assigned"
+   : rawStatus === "closingsoon" || rawStatus === "closing_soon"
+     ? "closingSoon"
+     : rawStatus;
 
  // Combine ride_date + ride_time (e.g. "2026-07-12" + "14:00") into a
  // single datetime string; fall back to legacy aliases if present.
@@ -393,7 +401,7 @@ function toRide(raw: RawRide): RideAssignment {
    luggageItems: toStringArray(raw.luggageItems ?? raw.luggage ?? raw.luggage_items ?? raw.luggage_details ?? raw.baggage),
    noLuggage: toBool(raw.noLuggage ?? raw.no_luggage),
    notes: raw.notes ?? undefined,
-   status: raw.status ?? "open",
+   status,
    bidsCount: raw.bidsCount ?? raw.bids_count,
    responseDeadline: raw.responseDeadline ?? raw.deadline,
    alreadyResponded: toBool(raw.alreadyResponded ?? raw.has_responded ?? raw.responded ?? raw.already_responded),

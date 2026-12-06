@@ -264,6 +264,7 @@ function MarketplaceScreen({
   );
   const [confirmation, setConfirmation] = useState<ConfirmationData | null>(null);
   const [profileVisible, setProfileVisible] = useState<boolean>(false);
+  const [activeRideTab, setActiveRideTab] = useState<"available" | "assigned">("available");
 
   const ridesQuery = useQuery({
     queryKey: ["driver-rides", session?.driver.id],
@@ -285,6 +286,16 @@ function MarketplaceScreen({
       return a.alreadyResponded ? 1 : -1;
     });
   }, [ridesQuery.data]);
+
+  const availableRides = useMemo(
+    () => rides.filter((ride) => ride.status !== "assigned"),
+    [rides],
+  );
+  const assignedRides = useMemo(
+    () => rides.filter((ride) => ride.status === "assigned"),
+    [rides],
+  );
+  const visibleRides = activeRideTab === "assigned" ? assignedRides : availableRides;
 
   const bidMutation = useMutation({
     mutationFn: async (params: { rideId: string; isFixedPrice: boolean; amount: number | undefined; message: string }): Promise<BidResult> => {
@@ -407,11 +418,59 @@ function MarketplaceScreen({
                 </Text>
               </View>
             </View>
-            <Text style={styles.heroTitle}>{rides.length} openstaande opdrachten</Text>
-            <Text style={styles.heroSubtitle}>
-              Bied met één druk op de knop. MatchMyDriver gebruikt uw bestaande chauffeursprofiel,
-              dus u vult geen contactgegevens opnieuw in.
+            <Text style={styles.heroTitle}>
+              {activeRideTab === "assigned"
+                ? `${assignedRides.length} toegewezen ${assignedRides.length === 1 ? "rit" : "ritten"}`
+                : `${availableRides.length} openstaande ${availableRides.length === 1 ? "opdracht" : "opdrachten"}`}
             </Text>
+            <Text style={styles.heroSubtitle}>
+              {activeRideTab === "assigned"
+                ? "Bekijk de ritten die officieel aan uw chauffeursaccount zijn toegewezen. Klantcontactgegevens worden niet getoond."
+                : "Bied met één druk op de knop. MatchMyDriver gebruikt uw bestaande chauffeursprofiel, dus u vult geen contactgegevens opnieuw in."}
+            </Text>
+          </View>
+
+          <View style={styles.rideTabs}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Beschikbare ritten, ${availableRides.length}`}
+              accessibilityState={{ selected: activeRideTab === "available" }}
+              onPress={() => setActiveRideTab("available")}
+              style={({ pressed }) => [
+                styles.rideTab,
+                activeRideTab === "available" && styles.rideTabActive,
+                pressed && styles.rideTabPressed,
+              ]}
+            >
+              <Text style={[styles.rideTabText, activeRideTab === "available" && styles.rideTabTextActive]}>
+                Beschikbaar
+              </Text>
+              <View style={[styles.rideTabCount, activeRideTab === "available" && styles.rideTabCountActive]}>
+                <Text style={[styles.rideTabCountText, activeRideTab === "available" && styles.rideTabCountTextActive]}>
+                  {availableRides.length}
+                </Text>
+              </View>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Toegewezen ritten, ${assignedRides.length}`}
+              accessibilityState={{ selected: activeRideTab === "assigned" }}
+              onPress={() => setActiveRideTab("assigned")}
+              style={({ pressed }) => [
+                styles.rideTab,
+                activeRideTab === "assigned" && styles.rideTabActive,
+                pressed && styles.rideTabPressed,
+              ]}
+            >
+              <Text style={[styles.rideTabText, activeRideTab === "assigned" && styles.rideTabTextActive]}>
+                Toegewezen
+              </Text>
+              <View style={[styles.rideTabCount, activeRideTab === "assigned" && styles.rideTabCountActive]}>
+                <Text style={[styles.rideTabCountText, activeRideTab === "assigned" && styles.rideTabCountTextActive]}>
+                  {assignedRides.length}
+                </Text>
+              </View>
+            </Pressable>
           </View>
 
           {ridesQuery.isError ? (
@@ -425,7 +484,9 @@ function MarketplaceScreen({
           ) : null}
 
           <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Beschikbare ritopdrachten</Text>
+            <Text style={styles.sectionTitle}>
+              {activeRideTab === "assigned" ? "Toegewezen ritten" : "Beschikbare ritopdrachten"}
+            </Text>
             <Pressable
               accessibilityRole="button"
               onPress={() => ridesQuery.refetch()}
@@ -441,18 +502,23 @@ function MarketplaceScreen({
               <ActivityIndicator color={palette.primary} />
               <Text style={styles.loadingText}>Ritopdrachten ophalen...</Text>
             </View>
-          ) : rides.length === 0 ? (
+          ) : visibleRides.length === 0 ? (
             <View style={styles.emptyBox}>
               <CarFront size={36} color={palette.gray} />
-              <Text style={styles.emptyTitle}>Op dit moment geen openstaande ritten</Text>
+              <Text style={styles.emptyTitle}>
+                {activeRideTab === "assigned"
+                  ? "Nog geen ritten toegewezen"
+                  : "Op dit moment geen openstaande ritten"}
+              </Text>
               <Text style={styles.emptyText}>
-                Zodra er een nieuwe ritopdracht wordt geplaatst, verschijnt deze hier en ontvangt u
-                een melding.
+                {activeRideTab === "assigned"
+                  ? "Officieel aan uw chauffeursaccount toegewezen ritten verschijnen hier. Klantcontactgegevens worden niet getoond."
+                  : "Zodra er een nieuwe ritopdracht wordt geplaatst, verschijnt deze hier en ontvangt u een melding."}
               </Text>
             </View>
           ) : (
             <View style={styles.rideList}>
-              {rides.map((ride: RideAssignment) => (
+              {visibleRides.map((ride: RideAssignment) => (
                 <RideCard
                   key={ride.id}
                   ride={ride}
@@ -521,6 +587,7 @@ function RideDetailSheet({
   onClose,
 }: RideDetailSheetProps) {
   const translateY = useRef(new Animated.Value(0)).current;
+  const isAssigned = ride?.status === "assigned";
 
   useEffect(() => {
     if (!ride) {
@@ -636,11 +703,12 @@ function RideDetailSheet({
             </View>
 
             <Text style={styles.sheetTitle}>
-              {ride.isFixedPrice ? "Interesse tonen" : "Bod plaatsen"}
+              {isAssigned ? "Toegewezen rit" : ride.isFixedPrice ? "Interesse tonen" : "Bod plaatsen"}
             </Text>
             <Text style={styles.sheetSubtitle}>
-              Uw naam, e-mail en telefoonnummer worden automatisch uit uw chauffeursaccount
-              meegestuurd.
+              {isAssigned
+                ? "Deze rit is officieel aan uw chauffeursaccount toegewezen. Klantcontactgegevens worden niet weergegeven."
+                : "Uw naam, e-mail en telefoonnummer worden automatisch uit uw chauffeursaccount meegestuurd."}
             </Text>
 
             <View style={styles.detailRouteBlock}>
@@ -702,7 +770,7 @@ function RideDetailSheet({
               ) : null}
             </View>
 
-            {ride.biddingClosesAt ? (
+            {!isAssigned && ride.biddingClosesAt ? (
               <View style={styles.sheetDeadlineRow}>
                 <Clock3 size={15} color={palette.gray} />
                 <Text style={styles.sheetDeadlineLabel}>Bieddeadline</Text>
@@ -738,7 +806,7 @@ function RideDetailSheet({
               </View>
             ) : null}
 
-            {ride.notes ? (
+            {!isAssigned && ride.notes ? (
               <View style={styles.notesBox}>
                 <View style={styles.sectionLabelRow}>
                   <Check size={14} color={palette.gray} />
@@ -776,12 +844,12 @@ function RideDetailSheet({
               </Text>
             ) : null}
 
-            {ride.isFixedPrice ? (
+            {!isAssigned && ride.isFixedPrice ? (
               <View style={styles.fixedPriceBox}>
                 <Text style={styles.fixedPriceLabel}>Vast tarief</Text>
                 <Text style={styles.fixedPriceValue}>{formatEuro(ride.fixedPrice)}</Text>
               </View>
-            ) : (
+            ) : !isAssigned ? (
               <View style={styles.bidField}>
                 <Text style={styles.bidCurrency}>€</Text>
                 <TextInput
@@ -794,40 +862,55 @@ function RideDetailSheet({
                   value={bidAmount}
                 />
               </View>
-            )}
+            ) : ride.isFixedPrice ? (
+              <View style={styles.fixedPriceBox}>
+                <Text style={styles.fixedPriceLabel}>Vast tarief</Text>
+                <Text style={styles.fixedPriceValue}>{formatEuro(ride.fixedPrice)}</Text>
+              </View>
+            ) : null}
 
-            <TextInput
-              accessibilityLabel="Bericht aan klant"
-              multiline
-              onChangeText={setResponseMessage}
-              placeholder="Kort bericht (optioneel)"
-              placeholderTextColor={palette.textMuted}
-              style={styles.messageInput}
-              value={responseMessage}
-            />
+            {!isAssigned ? (
+              <TextInput
+                accessibilityLabel="Bericht aan klant"
+                multiline
+                onChangeText={setResponseMessage}
+                placeholder="Kort bericht (optioneel)"
+                placeholderTextColor={palette.textMuted}
+                style={styles.messageInput}
+                value={responseMessage}
+              />
+            ) : null}
 
             <View style={styles.sheetActions}>
-              <Pressable accessibilityRole="button" onPress={animateClose} style={styles.secondaryButton}>
-                <Text style={styles.secondaryButtonText}>Annuleren</Text>
-              </Pressable>
               <Pressable
                 accessibilityRole="button"
-                onPress={onSubmit}
-                disabled={isSubmitting}
-                style={({ pressed }) => [
-                  styles.sheetPrimaryButton,
-                  pressed && styles.sheetPrimaryPressed,
-                  isSubmitting && styles.disabled,
-                ]}
+                onPress={animateClose}
+                style={isAssigned ? styles.sheetPrimaryButton : styles.secondaryButton}
               >
-                {isSubmitting ? (
-                  <ActivityIndicator color={palette.white} />
-                ) : (
-                  <Text style={styles.sheetPrimaryText}>
-                    {ride.isFixedPrice ? "Interesse tonen" : "Bod plaatsen"}
-                  </Text>
-                )}
+                <Text style={isAssigned ? styles.sheetPrimaryText : styles.secondaryButtonText}>
+                  {isAssigned ? "Sluiten" : "Annuleren"}
+                </Text>
               </Pressable>
+              {!isAssigned ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={onSubmit}
+                  disabled={isSubmitting}
+                  style={({ pressed }) => [
+                    styles.sheetPrimaryButton,
+                    pressed && styles.sheetPrimaryPressed,
+                    isSubmitting && styles.disabled,
+                  ]}
+                >
+                  {isSubmitting ? (
+                    <ActivityIndicator color={palette.white} />
+                  ) : (
+                    <Text style={styles.sheetPrimaryText}>
+                      {ride.isFixedPrice ? "Interesse tonen" : "Bod plaatsen"}
+                    </Text>
+                  )}
+                </Pressable>
+              ) : null}
             </View>
             </ScrollView>
           ) : null}
@@ -1401,6 +1484,44 @@ const styles = StyleSheet.create({
   },
   apiNoticeTitle: { color: palette.primary, fontWeight: "700", fontSize: 14 },
   apiNoticeText: { color: palette.gray, fontWeight: "500", fontSize: 13, lineHeight: 19 },
+  rideTabs: {
+    flexDirection: "row",
+    gap: 4,
+    padding: 4,
+    borderRadius: 12,
+    backgroundColor: "#eef4ff",
+  },
+  rideTab: {
+    flex: 1,
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    borderWidth: 1,
+    borderColor: "transparent",
+    borderRadius: 9,
+    paddingHorizontal: 8,
+  },
+  rideTabActive: {
+    backgroundColor: palette.white,
+    borderColor: palette.border,
+  },
+  rideTabPressed: { opacity: 0.8 },
+  rideTabText: { color: palette.gray, fontSize: 14, fontWeight: "600" },
+  rideTabTextActive: { color: palette.primary, fontWeight: "700" },
+  rideTabCount: {
+    minWidth: 22,
+    height: 22,
+    paddingHorizontal: 5,
+    borderRadius: 11,
+    backgroundColor: "#e2e8f0",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  rideTabCountActive: { backgroundColor: "#dbeafe" },
+  rideTabCountText: { color: palette.gray, fontSize: 12, fontWeight: "700" },
+  rideTabCountTextActive: { color: palette.primary },
   sectionHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 12 },
   sectionTitle: { color: palette.text, fontSize: 18, fontWeight: "700", letterSpacing: -0.2 },
   refreshButton: {

@@ -33,7 +33,7 @@ luggageCount?: number;
 luggageItems?: string[];
 noLuggage?: boolean;
 notes?: string;
-status: "open" | "closingSoon" | "responded" | "closed";
+status: string;
 bidsCount?: number;
 responseDeadline?: string;
 alreadyResponded: boolean;
