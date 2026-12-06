@@ -522,6 +522,21 @@ function RideDetailSheet({
 }: RideDetailSheetProps) {
   const translateY = useRef(new Animated.Value(0)).current;
 
+  useEffect(() => {
+    if (!ride) {
+      translateY.setValue(0);
+      return;
+    }
+
+    translateY.setValue(900);
+    Animated.spring(translateY, {
+      toValue: 0,
+      useNativeDriver: true,
+      friction: 8,
+      tension: 40,
+    }).start();
+  }, [ride, translateY]);
+
   const resetPosition = useCallback(() => {
     Animated.spring(translateY, {
       toValue: 0,
@@ -530,6 +545,17 @@ function RideDetailSheet({
       tension: 40,
     }).start();
   }, [translateY]);
+
+  const animateClose = useCallback(() => {
+    Animated.timing(translateY, {
+      toValue: 900,
+      useNativeDriver: true,
+      duration: 200,
+    }).start(({ finished }) => {
+      if (finished) onClose();
+      translateY.setValue(0);
+    });
+  }, [onClose, translateY]);
 
   const onHandleGestureEvent = useCallback(
     (event: PanGestureHandlerGestureEvent) => {
@@ -551,30 +577,23 @@ function RideDetailSheet({
       if (state !== State.END) return;
 
       if (translationY > 100 || velocityY > 500) {
-        Animated.timing(translateY, {
-          toValue: 800,
-          useNativeDriver: true,
-          duration: 200,
-        }).start(({ finished }) => {
-          if (finished) onClose();
-          translateY.setValue(0);
-        });
+        animateClose();
       } else {
         resetPosition();
       }
     },
-    [onClose, resetPosition, translateY],
+    [animateClose, resetPosition],
   );
 
   return (
     <Modal
-      animationType="slide"
+      animationType="none"
       transparent
       visible={ride !== null}
-      onRequestClose={onClose}
+      onRequestClose={animateClose}
     >
       <GestureHandlerRootView style={styles.rideDetailModalRoot}>
-        <Pressable style={styles.rideDetailModalBackdrop} onPress={onClose} />
+        <Pressable style={styles.rideDetailModalBackdrop} onPress={animateClose} />
         <Animated.View style={[styles.sheet, { transform: [{ translateY }] }]}>
           <PanGestureHandler
             onGestureEvent={onHandleGestureEvent}
@@ -789,7 +808,7 @@ function RideDetailSheet({
             />
 
             <View style={styles.sheetActions}>
-              <Pressable accessibilityRole="button" onPress={onClose} style={styles.secondaryButton}>
+              <Pressable accessibilityRole="button" onPress={animateClose} style={styles.secondaryButton}>
                 <Text style={styles.secondaryButtonText}>Annuleren</Text>
               </Pressable>
               <Pressable
@@ -923,6 +942,21 @@ function ProfileSheet({
   const translateY = useRef(new Animated.Value(0)).current;
   const scrollY = useRef(0);
 
+  useEffect(() => {
+    if (!visible) {
+      translateY.setValue(0);
+      return;
+    }
+
+    translateY.setValue(900);
+    Animated.spring(translateY, {
+      toValue: 0,
+      useNativeDriver: true,
+      friction: 8,
+      tension: 40,
+    }).start();
+  }, [translateY, visible]);
+
   const resetPosition = useCallback(() => {
     Animated.spring(translateY, {
       toValue: 0,
@@ -931,6 +965,17 @@ function ProfileSheet({
       tension: 40,
     }).start();
   }, [translateY]);
+
+  const animateClose = useCallback(() => {
+    Animated.timing(translateY, {
+      toValue: 900,
+      useNativeDriver: true,
+      duration: 200,
+    }).start(({ finished }) => {
+      if (finished) onClose();
+      translateY.setValue(0);
+    });
+  }, [onClose, translateY]);
 
   const onGestureEvent = useCallback(
     (event: PanGestureHandlerGestureEvent) => {
@@ -946,6 +991,10 @@ function ProfileSheet({
   const onHandlerStateChange = useCallback(
     (event: PanGestureHandlerStateChangeEvent) => {
       const { state, translationY, velocityY } = event.nativeEvent;
+      if (state === State.CANCELLED || state === State.FAILED) {
+        resetPosition();
+        return;
+      }
       if (state !== State.END) return;
 
       const dismissThreshold = 120;
@@ -953,19 +1002,12 @@ function ProfileSheet({
       const shouldDismiss = translationY > dismissThreshold || velocityY > velocityThreshold;
 
       if (shouldDismiss && scrollY.current <= 0) {
-        Animated.timing(translateY, {
-          toValue: 800,
-          useNativeDriver: true,
-          duration: 200,
-        }).start(() => {
-          translateY.setValue(0);
-          onClose();
-        });
+        animateClose();
       } else {
         resetPosition();
       }
     },
-    [onClose, resetPosition, translateY],
+    [animateClose, resetPosition],
   );
 
   const pushStateLabel = useMemo(() => {
@@ -1001,29 +1043,30 @@ function ProfileSheet({
   }, [pushState]);
 
   return (
-    <Modal animationType="slide" transparent visible={visible} onRequestClose={onClose}>
-      <Pressable style={styles.modalBackdrop} onPress={onClose} />
-      <PanGestureHandler
-        onGestureEvent={onGestureEvent}
-        onHandlerStateChange={onHandlerStateChange}
-        activeOffsetY={[-10, 10]}
-        failOffsetX={[-40, 40]}
-      >
-        <Animated.View
-          style={[
-            styles.profileSheet,
-            { transform: [{ translateY: translateY }] },
-          ]}
+    <Modal animationType="none" transparent visible={visible} onRequestClose={animateClose}>
+      <GestureHandlerRootView style={styles.rideDetailModalRoot}>
+        <Pressable style={styles.rideDetailModalBackdrop} onPress={animateClose} />
+        <PanGestureHandler
+          onGestureEvent={onGestureEvent}
+          onHandlerStateChange={onHandlerStateChange}
+          activeOffsetY={[-10, 10]}
+          failOffsetX={[-40, 40]}
         >
-          <View style={styles.sheetHandle} />
-          <ScrollView
-            contentContainerStyle={styles.profileScrollContent}
-            showsVerticalScrollIndicator={false}
-            onScroll={(event) => {
-              scrollY.current = event.nativeEvent.contentOffset.y;
-            }}
-            scrollEventThrottle={16}
+          <Animated.View
+            style={[
+              styles.profileSheet,
+              { transform: [{ translateY: translateY }] },
+            ]}
           >
+            <View style={styles.sheetHandle} />
+            <ScrollView
+              contentContainerStyle={styles.profileScrollContent}
+              showsVerticalScrollIndicator={false}
+              onScroll={(event) => {
+                scrollY.current = event.nativeEvent.contentOffset.y;
+              }}
+              scrollEventThrottle={16}
+            >
         <Text style={styles.profileTitle}>Mijn profiel</Text>
 
         <View style={styles.profileAvatarWrap}>
@@ -1155,9 +1198,10 @@ function ProfileSheet({
           <LogOut size={19} color={palette.danger} />
           <Text style={styles.logoutText}>Uitloggen</Text>
         </Pressable>
-          </ScrollView>
-        </Animated.View>
-      </PanGestureHandler>
+            </ScrollView>
+          </Animated.View>
+        </PanGestureHandler>
+      </GestureHandlerRootView>
     </Modal>
   );
 }
