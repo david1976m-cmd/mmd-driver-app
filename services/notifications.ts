@@ -8,7 +8,8 @@ import { Platform } from "react-native";
 // directly to the backend for Workload Identity Federation push delivery.
 // On iOS / web / emulator this is undefined.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const FirebaseMessaging: any = (global as any)?.firebase?.messaging ?? (global as any)?.messaging;
+const FirebaseMessaging: any =
+  (globalThis as any)?.firebase?.messaging ?? (globalThis as any)?.messaging;
 
 const ANDROID_CHANNEL_RETRY_DELAY_MS = 500;
 const ANDROID_CHANNEL_MAX_RETRIES = 3;

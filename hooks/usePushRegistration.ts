@@ -18,6 +18,10 @@ import {
   getFcmDeviceToken,
   requestNotificationPermission,
 } from "@/services/notifications";
+import {
+  registerBackgroundRidesTask,
+  unregisterBackgroundRidesTask,
+} from "@/services/backgroundRidesTask";
 import { clearLastPushToken, getLastPushToken, saveLastPushToken } from "@/services/pushTokenStore";
 import type { DriverSession } from "@/types/matchmydriver";
 
@@ -62,6 +66,24 @@ export function usePushRegistration(session: DriverSession | null): PushRegistra
   const [state, setState] = useState<PushRegistrationState>("idle");
   const [errorDetail, setErrorDetail] = useState<string | null>(null);
   const [retryTrigger, setRetryTrigger] = useState<number>(0);
+
+  useEffect(() => {
+    if (isLoadingPreferences) return;
+
+    async function syncBackgroundTask(): Promise<void> {
+      try {
+        if (session && pushEnabled) {
+          await registerBackgroundRidesTask();
+        } else {
+          await unregisterBackgroundRidesTask();
+        }
+      } catch (error) {
+        console.warn("[PushRegistration] background ride task update failed:", error);
+      }
+    }
+
+    void syncBackgroundTask();
+  }, [session?.driver.id, pushEnabled, isLoadingPreferences]);
 
   useEffect(() => {
     let isMounted = true;
@@ -416,7 +438,7 @@ export function usePushRegistration(session: DriverSession | null): PushRegistra
     }
 
     // Report initial state immediately if the app is already running.
-    onAppStateChange(AppState.currentState);
+    onAppStateChange(AppState.currentState ?? "inactive");
 
     const subscription = AppState.addEventListener("change", onAppStateChange);
 

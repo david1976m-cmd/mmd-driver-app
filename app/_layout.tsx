@@ -17,6 +17,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { AuthProvider } from "@/contexts/auth-context";
 import { NotificationPreferencesProvider } from "@/contexts/notifications-context";
+import "@/services/backgroundRidesTask";
 
 SplashScreen.preventAutoHideAsync();
 

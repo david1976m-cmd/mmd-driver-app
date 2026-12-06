@@ -1,6 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import * as BackgroundFetch from "expo-background-fetch";
-import * as Notifications from "expo-notifications";
+import * as BackgroundTask from "expo-background-task";
 import * as TaskManager from "expo-task-manager";
 
 import { MatchMyDriverApi } from "@/api/matchmydriver";
@@ -32,13 +31,13 @@ TaskManager.defineTask(BACKGROUND_RIDES_TASK, async () => {
  try {
    const session = await loadSession();
    if (!session) {
-     return BackgroundFetch.BackgroundFetchResult.NoData;
+      return BackgroundTask.BackgroundTaskResult.Success;
    }
 
    const rawPreferences = await AsyncStorage.getItem(PREFERENCES_KEY);
    const preferences: StoredPreferences = rawPreferences ? (JSON.parse(rawPreferences) as StoredPreferences) : {};
    if (preferences.pushEnabled === false) {
-     return BackgroundFetch.BackgroundFetchResult.NoData;
+      return BackgroundTask.BackgroundTaskResult.Success;
    }
 
    await ensureNotificationChannel();
@@ -63,36 +62,40 @@ TaskManager.defineTask(BACKGROUND_RIDES_TASK, async () => {
 
    await AsyncStorage.setItem(KNOWN_RIDE_IDS_KEY, JSON.stringify(currentIds));
 
-   return newRides.length > 0
-     ? BackgroundFetch.BackgroundFetchResult.NewData
-     : BackgroundFetch.BackgroundFetchResult.NoData;
+    return BackgroundTask.BackgroundTaskResult.Success;
  } catch (error) {
-   // Best-effort: don't crash the headless task. Android will retry later.
-   return BackgroundFetch.BackgroundFetchResult.Failed;
+    console.error("[BackgroundRidesTask] Poll failed:", error);
+    return BackgroundTask.BackgroundTaskResult.Failed;
  }
 });
 
+async function isBackgroundTaskAvailable(): Promise<boolean> {
+  if (!(await TaskManager.isAvailableAsync())) return false;
+  return (await BackgroundTask.getStatusAsync()) === BackgroundTask.BackgroundTaskStatus.Available;
+}
+
 /** Registers the background rides check if it is not already registered. */
 export async function registerBackgroundRidesTask(): Promise<void> {
- const isRegistered = await TaskManager.isTaskRegisteredAsync(BACKGROUND_RIDES_TASK);
- if (isRegistered) return;
+  if (!(await isBackgroundTaskAvailable())) return;
+  const isRegistered = await TaskManager.isTaskRegisteredAsync(BACKGROUND_RIDES_TASK);
+  if (isRegistered) return;
 
- await BackgroundFetch.registerTaskAsync(BACKGROUND_RIDES_TASK, {
-   minimumInterval: 15 * 60, // 15 minutes (in seconds)
-   stopOnTerminate: false, // Android: keep checking after the user swipes the app away
-   startOnBoot: true, // Android: restart after device reboot
- });
+  await BackgroundTask.registerTaskAsync(BACKGROUND_RIDES_TASK, {
+    minimumInterval: 15, // minutes; both platforms may defer execution
+  });
 }
 
 /** Unregisters the background rides check. */
 export async function unregisterBackgroundRidesTask(): Promise<void> {
- const isRegistered = await TaskManager.isTaskRegisteredAsync(BACKGROUND_RIDES_TASK);
- if (!isRegistered) return;
+  if (!(await isBackgroundTaskAvailable())) return;
+  const isRegistered = await TaskManager.isTaskRegisteredAsync(BACKGROUND_RIDES_TASK);
+  if (!isRegistered) return;
 
- await BackgroundFetch.unregisterTaskAsync(BACKGROUND_RIDES_TASK);
+  await BackgroundTask.unregisterTaskAsync(BACKGROUND_RIDES_TASK);
 }
 
 /** Checks whether the background rides task is currently registered. */
 export async function isBackgroundRidesTaskRegistered(): Promise<boolean> {
+  if (!(await isBackgroundTaskAvailable())) return false;
  return TaskManager.isTaskRegisteredAsync(BACKGROUND_RIDES_TASK);
 }

@@ -41,12 +41,10 @@ import {
   Switch,
   Text,
   TextInput,
-  useWindowDimensions,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
-  GestureHandlerRootView,
   PanGestureHandler,
   PanGestureHandlerGestureEvent,
   PanGestureHandlerStateChangeEvent,
@@ -54,7 +52,6 @@ import {
 } from "react-native-gesture-handler";
 
 import { MatchMyDriverApi } from "@/api/matchmydriver";
-import { AssignedRideCard } from "@/components/AssignedRideCard";
 import { RideCard } from "@/components/RideCard";
 import { palette } from "@/constants/colors";
 import { useAuth } from "@/contexts/auth-context";
@@ -63,25 +60,14 @@ import {
   usePushRegistration,
   type PushRegistrationState,
 } from "@/hooks/usePushRegistration";
-import {
-  dismissAssignedRideLocally,
-  loadDismissedAssignedRideIds,
-} from "@/services/assignedRideDismissalStore";
-import { filterDismissedAssignedRides } from "@/utils/assignedRideDismissals";
 
-import type { AssignedRideSummary, BidResult, RideAssignment } from "@/types/matchmydriver";
+import type { BidResult, RideAssignment } from "@/types/matchmydriver";
 import { formatDurationMinutes, formatEuro, formatRideDate } from "@/utils/formatting";
 
 type ConfirmationData = {
   reference: string;
   amount: number | undefined;
   type: "bid" | "fixed";
-};
-
-type DismissedAssignedRideState = {
-  driverId: string | null;
-  rideIds: string[];
-  status: "loading" | "loaded" | "error";
 };
 
 export default function DriverAppScreen() {
@@ -270,7 +256,6 @@ function MarketplaceScreen({
   const { session } = useAuth();
   const { pushEnabled } = useNotificationPreferences();
   const queryClient = useQueryClient();
-  const driverId = session?.driver.id ?? null;
   const [selectedRide, setSelectedRide] = useState<RideAssignment | null>(null);
   const [bidAmount, setBidAmount] = useState<string>("");
   const [responseMessage, setResponseMessage] = useState<string>(
@@ -278,40 +263,6 @@ function MarketplaceScreen({
   );
   const [confirmation, setConfirmation] = useState<ConfirmationData | null>(null);
   const [profileVisible, setProfileVisible] = useState<boolean>(false);
-  const [activeRideSection, setActiveRideSection] = useState<"open" | "assigned">("open");
-  const [dismissedAssignedRideState, setDismissedAssignedRideState] =
-    useState<DismissedAssignedRideState>({
-      driverId: null,
-      rideIds: [],
-      status: "loading",
-    });
-  const [removingAssignedRideIds, setRemovingAssignedRideIds] = useState<string[]>([]);
-
-  const reloadDismissedAssignedRides = useCallback(async (): Promise<void> => {
-    if (!driverId) {
-      setDismissedAssignedRideState({ driverId: null, rideIds: [], status: "loading" });
-      return;
-    }
-
-    setDismissedAssignedRideState({ driverId, rideIds: [], status: "loading" });
-    try {
-      const rideIds = await loadDismissedAssignedRideIds(driverId);
-      setDismissedAssignedRideState((current) =>
-        current.driverId === driverId ? { driverId, rideIds, status: "loaded" } : current,
-      );
-    } catch {
-      setDismissedAssignedRideState((current) =>
-        current.driverId === driverId ? { driverId, rideIds: [], status: "error" } : current,
-      );
-    }
-  }, [driverId]);
-
-  useEffect(() => {
-    void reloadDismissedAssignedRides();
-  }, [reloadDismissedAssignedRides]);
-
-  const dismissedAssignedRideStatus =
-    dismissedAssignedRideState.driverId === driverId ? dismissedAssignedRideState.status : "loading";
 
   const ridesQuery = useQuery({
     queryKey: ["driver-rides", session?.driver.id],
@@ -321,49 +272,10 @@ function MarketplaceScreen({
     },
     enabled: Boolean(session),
     retry: 1,
-    refetchInterval: activeRideSection === "open" && pushEnabled ? 60_000 : false,
+    refetchInterval: pushEnabled ? 60_000 : false,
   });
 
-  const assignedRidesQuery = useQuery({
-    queryKey: ["driver-assigned-rides", session?.driver.id],
-    queryFn: async (): Promise<AssignedRideSummary[]> => {
-      if (!session) return [];
-      return MatchMyDriverApi.getAssignedRides(session.token);
-    },
-    enabled: Boolean(session) && activeRideSection === "assigned",
-    retry: 1,
-  });
 
-  const visibleAssignedRides = useMemo<AssignedRideSummary[]>(() => {
-    return filterDismissedAssignedRides(
-      assignedRidesQuery.data ?? [],
-      dismissedAssignedRideState.driverId === driverId ? dismissedAssignedRideState.rideIds : [],
-    );
-  }, [assignedRidesQuery.data, dismissedAssignedRideState, driverId]);
-
-  const removeAssignedRideFromOverview = useCallback(async (rideId: string): Promise<void> => {
-    if (!driverId) {
-      throw new Error("Er is geen actieve chauffeursessie.");
-    }
-
-    setRemovingAssignedRideIds((current) =>
-      current.includes(rideId) ? current : [...current, rideId],
-    );
-    try {
-      const rideIds = await dismissAssignedRideLocally(driverId, rideId);
-      setDismissedAssignedRideState((current) =>
-        current.driverId === driverId
-          ? {
-              driverId,
-              rideIds: [...new Set([...current.rideIds, ...rideIds])],
-              status: "loaded",
-            }
-          : current,
-      );
-    } finally {
-      setRemovingAssignedRideIds((current) => current.filter((id) => id !== rideId));
-    }
-  }, [driverId]);
 
   const rides = useMemo<RideAssignment[]>(() => {
     const source = ridesQuery.data ?? [];
@@ -449,17 +361,9 @@ function MarketplaceScreen({
           showsVerticalScrollIndicator={false}
           refreshControl={
             <RefreshControl
-              refreshing={
-                activeRideSection === "open"
-                  ? ridesQuery.isRefetching && !ridesQuery.isLoading
-                  : assignedRidesQuery.isRefetching && !assignedRidesQuery.isLoading
-              }
-              onRefresh={() => {
-                if (activeRideSection === "open") {
-                  void ridesQuery.refetch();
-                } else {
-                  void assignedRidesQuery.refetch();
-                }
+              refreshing={ridesQuery.isRefetching && !ridesQuery.isLoading}
+              onRefresh={async () => {
+                await ridesQuery.refetch();
               }}
               tintColor={palette.primary}
               colors={[palette.primary]}
@@ -502,198 +406,61 @@ function MarketplaceScreen({
                 </Text>
               </View>
             </View>
-            <Text style={styles.heroTitle}>
-              {activeRideSection === "open"
-                ? `${rides.length} openstaande opdrachten`
-                : dismissedAssignedRideStatus === "loaded"
-                  ? `${visibleAssignedRides.length} toegewezen ritten`
-                  : "Toegewezen ritten laden..."}
-            </Text>
+            <Text style={styles.heroTitle}>{rides.length} openstaande opdrachten</Text>
             <Text style={styles.heroSubtitle}>
-              {activeRideSection === "open"
-                ? "Bied met één druk op de knop. MatchMyDriver gebruikt uw bestaande chauffeursprofiel, dus u vult geen contactgegevens opnieuw in."
-                : "Hier vindt u ritten die aan u zijn toegewezen. De volledige bevestiging en contactgegevens staan in uw e-mail."}
+              Bied met één druk op de knop. MatchMyDriver gebruikt uw bestaande chauffeursprofiel,
+              dus u vult geen contactgegevens opnieuw in.
             </Text>
           </View>
 
-          <View style={styles.rideSectionTabs}>
+          {ridesQuery.isError ? (
+            <View style={styles.apiNotice}>
+              <Text style={styles.apiNoticeTitle}>Ritopdrachten niet bereikbaar</Text>
+              <Text style={styles.apiNoticeText}>
+                Er kon geen verbinding worden gemaakt met MatchMyDriver. Controleer uw
+                internetverbinding en trek de lijst naar beneden om het opnieuw te proberen.
+              </Text>
+            </View>
+          ) : null}
+
+          <View style={styles.sectionHeader}>
+            <Text style={styles.sectionTitle}>Beschikbare ritopdrachten</Text>
             <Pressable
               accessibilityRole="button"
-              accessibilityState={{ selected: activeRideSection === "open" }}
-              onPress={() => setActiveRideSection("open")}
-              style={[
-                styles.rideSectionTab,
-                activeRideSection === "open" && styles.rideSectionTabActive,
-              ]}
+              onPress={() => ridesQuery.refetch()}
+              style={styles.refreshButton}
             >
-              <Text
-                style={[
-                  styles.rideSectionTabText,
-                  activeRideSection === "open" && styles.rideSectionTabTextActive,
-                ]}
-              >
-                Opdrachten
-              </Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ selected: activeRideSection === "assigned" }}
-              onPress={() => setActiveRideSection("assigned")}
-              style={[
-                styles.rideSectionTab,
-                activeRideSection === "assigned" && styles.rideSectionTabActive,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.rideSectionTabText,
-                  activeRideSection === "assigned" && styles.rideSectionTabTextActive,
-                ]}
-              >
-                Toegewezen
-              </Text>
+              <RefreshCw size={15} color={palette.primary} />
+              <Text style={styles.refreshText}>Vernieuwen</Text>
             </Pressable>
           </View>
 
-          {activeRideSection === "open" ? (
-            <>
-              {ridesQuery.isError ? (
-                <View style={styles.apiNotice}>
-                  <Text style={styles.apiNoticeTitle}>Ritopdrachten niet bereikbaar</Text>
-                  <Text style={styles.apiNoticeText}>
-                    Er kon geen verbinding worden gemaakt met MatchMyDriver. Controleer uw
-                    internetverbinding en probeer het opnieuw.
-                  </Text>
-                </View>
-              ) : null}
-
-              <View style={styles.sectionHeader}>
-                <Text style={styles.sectionTitle}>Beschikbare ritopdrachten</Text>
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => void ridesQuery.refetch()}
-                  style={styles.refreshButton}
-                >
-                  <RefreshCw size={15} color={palette.primary} />
-                  <Text style={styles.refreshText}>Vernieuwen</Text>
-                </Pressable>
-              </View>
-
-              {ridesQuery.isLoading ? (
-                <View style={styles.loadingBox}>
-                  <ActivityIndicator color={palette.primary} />
-                  <Text style={styles.loadingText}>Ritopdrachten ophalen...</Text>
-                </View>
-              ) : rides.length === 0 ? (
-                <View style={styles.emptyBox}>
-                  <CarFront size={36} color={palette.gray} />
-                  <Text style={styles.emptyTitle}>Op dit moment geen openstaande ritten</Text>
-                  <Text style={styles.emptyText}>
-                    Zodra er een nieuwe ritopdracht wordt geplaatst, verschijnt deze hier en ontvangt u
-                    een melding.
-                  </Text>
-                </View>
-              ) : (
-                <View style={styles.rideList}>
-                  {rides.map((ride: RideAssignment) => (
-                    <RideCard
-                      key={ride.id}
-                      ride={ride}
-                      isResponding={bidMutation.isPending && selectedRide?.id === ride.id}
-                      onView={openRide}
-                      onRespond={openRide}
-                    />
-                  ))}
-                </View>
-              )}
-            </>
+          {ridesQuery.isLoading ? (
+            <View style={styles.loadingBox}>
+              <ActivityIndicator color={palette.primary} />
+              <Text style={styles.loadingText}>Ritopdrachten ophalen...</Text>
+            </View>
+          ) : rides.length === 0 ? (
+            <View style={styles.emptyBox}>
+              <CarFront size={36} color={palette.gray} />
+              <Text style={styles.emptyTitle}>Op dit moment geen openstaande ritten</Text>
+              <Text style={styles.emptyText}>
+                Zodra er een nieuwe ritopdracht wordt geplaatst, verschijnt deze hier en ontvangt u
+                een melding.
+              </Text>
+            </View>
           ) : (
-            <>
-              <View style={styles.assignedNotice}>
-                <Text style={styles.assignedNoticeText}>
-                  Bekijk uw e-mail voor de volledige bevestiging en contactgegevens. Deze gegevens staan niet in de app.
-                </Text>
-              </View>
-
-              <View style={styles.sectionHeader}>
-                <Text style={styles.sectionTitle}>Toegewezen ritten</Text>
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => {
-                    void assignedRidesQuery.refetch();
-                    void reloadDismissedAssignedRides();
-                  }}
-                  style={styles.refreshButton}
-                >
-                  <RefreshCw size={15} color={palette.primary} />
-                  <Text style={styles.refreshText}>Vernieuwen</Text>
-                </Pressable>
-              </View>
-
-              {dismissedAssignedRideStatus === "error" ? (
-                <View style={styles.apiNotice}>
-                  <Text style={styles.apiNoticeTitle}>Verwijderkeuzes niet geladen</Text>
-                  <Text style={styles.apiNoticeText}>
-                    De app kon uw persoonlijke overzicht niet herstellen. Probeer het opnieuw.
-                  </Text>
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => void reloadDismissedAssignedRides()}
-                    style={styles.refreshButton}
-                    testID="retry-dismissed-assigned-rides"
-                  >
-                    <RefreshCw size={15} color={palette.primary} />
-                    <Text style={styles.refreshText}>Opnieuw proberen</Text>
-                  </Pressable>
-                </View>
-              ) : assignedRidesQuery.isError ? (
-                <View style={styles.apiNotice}>
-                  <Text style={styles.apiNoticeTitle}>Toegewezen ritten niet bereikbaar</Text>
-                  <Text style={styles.apiNoticeText}>
-                    De toegewezen ritten konden niet worden opgehaald. Controleer uw verbinding
-                    en probeer het opnieuw.
-                  </Text>
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => void assignedRidesQuery.refetch()}
-                    style={styles.refreshButton}
-                  >
-                    <RefreshCw size={15} color={palette.primary} />
-                    <Text style={styles.refreshText}>Opnieuw proberen</Text>
-                  </Pressable>
-                </View>
-              ) : assignedRidesQuery.isLoading || dismissedAssignedRideStatus !== "loaded" ? (
-                <View style={styles.loadingBox}>
-                  <ActivityIndicator color={palette.primary} />
-                  <Text style={styles.loadingText}>Toegewezen ritten ophalen...</Text>
-                </View>
-              ) : visibleAssignedRides.length === 0 ? (
-                <View style={styles.emptyBox}>
-                  <CarFront size={36} color={palette.gray} />
-                  <Text style={styles.emptyTitle}>
-                    {(assignedRidesQuery.data ?? []).length > 0
-                      ? "Geen ritten in uw overzicht"
-                      : "Nog geen toegewezen ritten"}
-                  </Text>
-                  <Text style={styles.emptyText}>
-                    {(assignedRidesQuery.data ?? []).length > 0
-                      ? "De verwijderde ritten blijven toegewezen op MatchMyDriver."
-                      : "Als MatchMyDriver een rit aan u toewijst, verschijnt die hier."}
-                  </Text>
-                </View>
-              ) : (
-                <View style={styles.rideList}>
-                  {visibleAssignedRides.map((ride) => (
-                    <AssignedRideCard
-                      key={ride.id}
-                      isRemoving={removingAssignedRideIds.includes(ride.id)}
-                      onRemove={() => removeAssignedRideFromOverview(ride.id)}
-                      ride={ride}
-                    />
-                  ))}
-                </View>
-              )}
-            </>
+            <View style={styles.rideList}>
+              {rides.map((ride: RideAssignment) => (
+                <RideCard
+                  key={ride.id}
+                  ride={ride}
+                  isResponding={bidMutation.isPending && selectedRide?.id === ride.id}
+                  onView={openRide}
+                  onRespond={openRide}
+                />
+              ))}
+            </View>
           )}
         </ScrollView>
 
@@ -713,7 +480,8 @@ function MarketplaceScreen({
           onClose={() => setConfirmation(null)}
         />
 
-        {profileVisible ? <ProfileSheet
+        <ProfileSheet
+          visible={profileVisible}
           name={session?.driver.name ?? "Chauffeur"}
           email={session?.driver.email ?? ""}
           phone={session?.driver.phone}
@@ -724,7 +492,7 @@ function MarketplaceScreen({
           retryPushRegistration={retryPushRegistration}
           onLogout={onLogout}
           onClose={() => setProfileVisible(false)}
-        /> : null}
+        />
       </SafeAreaView>
     </View>
   );
@@ -1054,6 +822,7 @@ function ConfirmationOverlay({ confirmation, onClose }: ConfirmationOverlayProps
 }
 
 type ProfileSheetProps = {
+  visible: boolean;
   name: string;
   email: string;
   phone?: string;
@@ -1067,6 +836,7 @@ type ProfileSheetProps = {
 };
 
 function ProfileSheet({
+  visible,
   name,
   email,
   phone,
@@ -1089,23 +859,11 @@ function ProfileSheet({
 
   const translateY = useRef(new Animated.Value(0)).current;
   const scrollY = useRef(0);
-  const isDismissing = useRef(false);
-  const { height: windowHeight } = useWindowDimensions();
-
-  // Unmount the entire sheet on close. Never reset a visible native modal
-  // while its separate Android window is still being removed.
-  useEffect(() => {
-    isDismissing.current = false;
-    return () => {
-      isDismissing.current = true;
-      translateY.stopAnimation();
-    };
-  }, [translateY]);
 
   const resetPosition = useCallback(() => {
     Animated.spring(translateY, {
       toValue: 0,
-      useNativeDriver: false,
+      useNativeDriver: true,
       friction: 8,
       tension: 40,
     }).start();
@@ -1113,12 +871,10 @@ function ProfileSheet({
 
   const onGestureEvent = useCallback(
     (event: PanGestureHandlerGestureEvent) => {
-      if (isDismissing.current) return;
-
       const { translationY } = event.nativeEvent;
       // Only allow dragging down; ignore upward swipes.
-      if (scrollY.current <= 0) {
-        translateY.setValue(Math.max(0, translationY));
+      if (translationY > 0 && scrollY.current <= 0) {
+        translateY.setValue(translationY);
       }
     },
     [translateY],
@@ -1127,42 +883,26 @@ function ProfileSheet({
   const onHandlerStateChange = useCallback(
     (event: PanGestureHandlerStateChangeEvent) => {
       const { state, translationY, velocityY } = event.nativeEvent;
-      if (state === State.BEGAN) {
-        if (!isDismissing.current) translateY.stopAnimation();
-        return;
-      }
-      if (state !== State.END) {
-        if (
-          !isDismissing.current &&
-          (state === State.CANCELLED || state === State.FAILED)
-        ) {
-          resetPosition();
-        }
-        return;
-      }
-      if (isDismissing.current) return;
+      if (state !== State.END) return;
 
       const dismissThreshold = 120;
       const velocityThreshold = 500;
-      const shouldDismiss = translationY > 0 &&
-        (translationY > dismissThreshold || velocityY > velocityThreshold);
+      const shouldDismiss = translationY > dismissThreshold || velocityY > velocityThreshold;
 
       if (shouldDismiss && scrollY.current <= 0) {
-        isDismissing.current = true;
         Animated.timing(translateY, {
-          toValue: windowHeight,
-          useNativeDriver: false,
+          toValue: 800,
+          useNativeDriver: true,
           duration: 200,
-        }).start(({ finished }) => {
-          if (finished) {
-            onClose();
-          }
+        }).start(() => {
+          translateY.setValue(0);
+          onClose();
         });
       } else {
         resetPosition();
       }
     },
-    [onClose, resetPosition, translateY, windowHeight],
+    [onClose, resetPosition, translateY],
   );
 
   const pushStateLabel = useMemo(() => {
@@ -1198,37 +938,29 @@ function ProfileSheet({
   }, [pushState]);
 
   return (
-    <Modal animationType="none" transparent visible onRequestClose={onClose}>
-      <GestureHandlerRootView style={styles.profileGestureRoot}>
-        <Pressable
-          accessibilityLabel="Profiel sluiten"
-          style={styles.profileBackdrop}
-          onPress={onClose}
-          testID="profile-backdrop"
-        />
-        <PanGestureHandler
-          onGestureEvent={onGestureEvent}
-          onHandlerStateChange={onHandlerStateChange}
-          activeOffsetY={[-10, 10]}
-          failOffsetX={[-40, 40]}
+    <Modal animationType="slide" transparent visible={visible} onRequestClose={onClose}>
+      <Pressable style={styles.modalBackdrop} onPress={onClose} />
+      <PanGestureHandler
+        onGestureEvent={onGestureEvent}
+        onHandlerStateChange={onHandlerStateChange}
+        activeOffsetY={[-10, 10]}
+        failOffsetX={[-40, 40]}
+      >
+        <Animated.View
+          style={[
+            styles.profileSheet,
+            { transform: [{ translateY: translateY }] },
+          ]}
         >
-          <Animated.View
-            style={[
-              styles.profileSheet,
-              { transform: [{ translateY: translateY }] },
-            ]}
+          <View style={styles.sheetHandle} />
+          <ScrollView
+            contentContainerStyle={styles.profileScrollContent}
+            showsVerticalScrollIndicator={false}
+            onScroll={(event) => {
+              scrollY.current = event.nativeEvent.contentOffset.y;
+            }}
+            scrollEventThrottle={16}
           >
-            <View style={styles.sheetHandle} />
-            <ScrollView
-              contentContainerStyle={styles.profileScrollContent}
-              showsVerticalScrollIndicator={false}
-              bounces={false}
-              overScrollMode="never"
-              onScroll={(event) => {
-                scrollY.current = event.nativeEvent.contentOffset.y;
-              }}
-              scrollEventThrottle={16}
-            >
         <Text style={styles.profileTitle}>Mijn profiel</Text>
 
         <View style={styles.profileAvatarWrap}>
@@ -1360,10 +1092,9 @@ function ProfileSheet({
           <LogOut size={19} color={palette.danger} />
           <Text style={styles.logoutText}>Uitloggen</Text>
         </Pressable>
-            </ScrollView>
-          </Animated.View>
-        </PanGestureHandler>
-      </GestureHandlerRootView>
+          </ScrollView>
+        </Animated.View>
+      </PanGestureHandler>
     </Modal>
   );
 }
@@ -1565,39 +1296,6 @@ const styles = StyleSheet.create({
   },
   apiNoticeTitle: { color: palette.primary, fontWeight: "700", fontSize: 14 },
   apiNoticeText: { color: palette.gray, fontWeight: "500", fontSize: 13, lineHeight: 19 },
-  rideSectionTabs: {
-    flexDirection: "row",
-    gap: 8,
-    padding: 4,
-    borderRadius: 12,
-    backgroundColor: "#e9eef8",
-  },
-  rideSectionTab: {
-    flex: 1,
-    minHeight: 42,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 9,
-    paddingHorizontal: 10,
-  },
-  rideSectionTabActive: {
-    backgroundColor: palette.white,
-    shadowColor: "#1e3a8a",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.08,
-    shadowRadius: 5,
-    elevation: 2,
-  },
-  rideSectionTabText: { color: palette.gray, fontSize: 14, fontWeight: "600" },
-  rideSectionTabTextActive: { color: palette.primary, fontWeight: "700" },
-  assignedNotice: {
-    backgroundColor: "#eef4ff",
-    borderColor: "#dbe7ff",
-    borderWidth: 1,
-    borderRadius: 10,
-    padding: 13,
-  },
-  assignedNoticeText: { color: palette.primary, fontSize: 13, lineHeight: 19, fontWeight: "600" },
   sectionHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 12 },
   sectionTitle: { color: palette.text, fontSize: 18, fontWeight: "700", letterSpacing: -0.2 },
   refreshButton: {
@@ -1827,11 +1525,6 @@ const styles = StyleSheet.create({
   },
 
   // Profile sheet
-  profileGestureRoot: { flex: 1, justifyContent: "flex-end" },
-  profileBackdrop: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: "rgba(15,23,42,0.45)",
-  },
   profileSheet: {
     backgroundColor: palette.white,
     borderTopLeftRadius: 20,
