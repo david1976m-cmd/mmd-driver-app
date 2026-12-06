@@ -53,6 +53,7 @@ import {
 } from "react-native-gesture-handler";
 
 import { MatchMyDriverApi } from "@/api/matchmydriver";
+import { AssignedRideCard } from "@/components/AssignedRideCard";
 import { RideCard } from "@/components/RideCard";
 import { palette } from "@/constants/colors";
 import { useAuth } from "@/contexts/auth-context";
@@ -62,7 +63,9 @@ import {
   type PushRegistrationState,
 } from "@/hooks/usePushRegistration";
 
-import type { BidResult, RideAssignment } from "@/types/matchmydriver";
+import type { AssignedRideSummary, BidResult, RideAssignment } from "@/types/matchmydriver";
+import { dismissAssignedRideLocally, loadDismissedAssignedRideIds } from "@/services/assignedRideDismissalStore";
+import { filterDismissedAssignedRides } from "@/utils/assignedRideDismissals";
 import { formatDurationMinutes, formatEuro, formatRideDate } from "@/utils/formatting";
 
 type ConfirmationData = {
@@ -265,6 +268,7 @@ function MarketplaceScreen({
   const [confirmation, setConfirmation] = useState<ConfirmationData | null>(null);
   const [profileVisible, setProfileVisible] = useState<boolean>(false);
   const [activeRideTab, setActiveRideTab] = useState<"available" | "assigned">("available");
+  const driverId = session?.driver.id;
 
   const ridesQuery = useQuery({
     queryKey: ["driver-rides", session?.driver.id],
@@ -287,15 +291,49 @@ function MarketplaceScreen({
     });
   }, [ridesQuery.data]);
 
-  const availableRides = useMemo(
-    () => rides.filter((ride) => ride.status !== "assigned"),
-    [rides],
-  );
+  const assignedRidesQuery = useQuery({
+    queryKey: ["driver-assigned-rides", driverId],
+    queryFn: async (): Promise<AssignedRideSummary[]> => {
+      if (!session) throw new Error("Geen actieve chauffeurssessie.");
+      return MatchMyDriverApi.getAssignedRides(session.token);
+    },
+    enabled: Boolean(session) && activeRideTab === "assigned",
+    retry: 1,
+  });
+  const dismissedRidesQuery = useQuery({
+    queryKey: ["dismissed-assigned-rides", driverId],
+    queryFn: (): Promise<string[]> => {
+      if (!driverId) throw new Error("Geen actieve chauffeurssessie.");
+      return loadDismissedAssignedRideIds(driverId);
+    },
+    enabled: Boolean(driverId) && activeRideTab === "assigned",
+    retry: false,
+  });
   const assignedRides = useMemo(
-    () => rides.filter((ride) => ride.status === "assigned"),
-    [rides],
+    () => filterDismissedAssignedRides(assignedRidesQuery.data ?? [], dismissedRidesQuery.data ?? []),
+    [assignedRidesQuery.data, dismissedRidesQuery.data],
   );
-  const visibleRides = activeRideTab === "assigned" ? assignedRides : availableRides;
+  const removeAssignedRide = useMutation({
+    mutationFn: async ({ driverId, rideId }: { driverId: string; rideId: string }) => {
+      const ids = await dismissAssignedRideLocally(driverId, rideId);
+      // Update the originating driver's cache only, also after an account switch.
+      queryClient.setQueryData<string[]>(["dismissed-assigned-rides", driverId], (current) =>
+        [...new Set([...(current ?? []), ...ids])],
+      );
+    },
+  });
+  const availableRides = rides;
+  const refreshRides = async (): Promise<void> => {
+    if (activeRideTab === "available") {
+      await ridesQuery.refetch();
+    } else {
+      await Promise.all([assignedRidesQuery.refetch(), dismissedRidesQuery.refetch()]);
+    }
+  };
+  const isRefreshing = activeRideTab === "assigned"
+    ? assignedRidesQuery.isRefetching || dismissedRidesQuery.isRefetching
+    : ridesQuery.isRefetching && !ridesQuery.isLoading;
+  const assignedReady = assignedRidesQuery.isSuccess && dismissedRidesQuery.isSuccess;
 
   const bidMutation = useMutation({
     mutationFn: async (params: { rideId: string; isFixedPrice: boolean; amount: number | undefined; message: string }): Promise<BidResult> => {
@@ -373,10 +411,8 @@ function MarketplaceScreen({
           showsVerticalScrollIndicator={false}
           refreshControl={
             <RefreshControl
-              refreshing={ridesQuery.isRefetching && !ridesQuery.isLoading}
-              onRefresh={async () => {
-                await ridesQuery.refetch();
-              }}
+              refreshing={isRefreshing}
+              onRefresh={() => void refreshRides()}
               tintColor={palette.primary}
               colors={[palette.primary]}
             />
@@ -420,12 +456,14 @@ function MarketplaceScreen({
             </View>
             <Text style={styles.heroTitle}>
               {activeRideTab === "assigned"
-                ? `${assignedRides.length} toegewezen ${assignedRides.length === 1 ? "rit" : "ritten"}`
+                ? assignedReady
+                  ? `${assignedRides.length} toegewezen ${assignedRides.length === 1 ? "rit" : "ritten"}`
+                  : "Toegewezen ritten"
                 : `${availableRides.length} openstaande ${availableRides.length === 1 ? "opdracht" : "opdrachten"}`}
             </Text>
             <Text style={styles.heroSubtitle}>
               {activeRideTab === "assigned"
-                ? "Bekijk de ritten die officieel aan uw chauffeursaccount zijn toegewezen. Klantcontactgegevens worden niet getoond."
+                ? "Hier vindt u ritten die aan u zijn toegewezen. De volledige bevestiging en contactgegevens staan in uw e-mail."
                 : "Bied met één druk op de knop. MatchMyDriver gebruikt uw bestaande chauffeursprofiel, dus u vult geen contactgegevens opnieuw in."}
             </Text>
           </View>
@@ -433,6 +471,7 @@ function MarketplaceScreen({
           <View style={styles.rideTabs}>
             <Pressable
               accessibilityRole="button"
+              testID="rides-tab-available"
               accessibilityLabel={`Beschikbare ritten, ${availableRides.length}`}
               accessibilityState={{ selected: activeRideTab === "available" }}
               onPress={() => setActiveRideTab("available")}
@@ -453,7 +492,8 @@ function MarketplaceScreen({
             </Pressable>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`Toegewezen ritten, ${assignedRides.length}`}
+              testID="rides-tab-assigned"
+              accessibilityLabel="Toegewezen ritten"
               accessibilityState={{ selected: activeRideTab === "assigned" }}
               onPress={() => setActiveRideTab("assigned")}
               style={({ pressed }) => [
@@ -467,13 +507,13 @@ function MarketplaceScreen({
               </Text>
               <View style={[styles.rideTabCount, activeRideTab === "assigned" && styles.rideTabCountActive]}>
                 <Text style={[styles.rideTabCountText, activeRideTab === "assigned" && styles.rideTabCountTextActive]}>
-                  {assignedRides.length}
+                  {assignedReady ? assignedRides.length : "–"}
                 </Text>
               </View>
             </Pressable>
           </View>
 
-          {ridesQuery.isError ? (
+          {activeRideTab === "available" && ridesQuery.isError ? (
             <View style={styles.apiNotice}>
               <Text style={styles.apiNoticeTitle}>Ritopdrachten niet bereikbaar</Text>
               <Text style={styles.apiNoticeText}>
@@ -489,7 +529,7 @@ function MarketplaceScreen({
             </Text>
             <Pressable
               accessibilityRole="button"
-              onPress={() => ridesQuery.refetch()}
+              onPress={() => void refreshRides()}
               style={styles.refreshButton}
             >
               <RefreshCw size={15} color={palette.primary} />
@@ -497,28 +537,83 @@ function MarketplaceScreen({
             </Pressable>
           </View>
 
-          {ridesQuery.isLoading ? (
+          {activeRideTab === "assigned" ? (
+            <>
+              <View style={styles.apiNotice}>
+                <Text style={styles.apiNoticeText}>
+                  Bekijk uw e-mail voor de volledige bevestiging en contactgegevens. Deze gegevens staan niet in de app.
+                </Text>
+              </View>
+              {dismissedRidesQuery.isError || assignedRidesQuery.isError ? (
+                <View style={styles.apiNotice}>
+                  <Text style={styles.apiNoticeTitle}>
+                    {dismissedRidesQuery.isError ? "Verwijderkeuzes niet geladen" : "Toegewezen ritten niet bereikbaar"}
+                  </Text>
+                  <Text style={styles.apiNoticeText}>
+                    {dismissedRidesQuery.isError
+                      ? "De app kon uw persoonlijke overzicht niet herstellen. Probeer het opnieuw."
+                      : "De toegewezen ritten konden niet worden opgehaald. Controleer uw verbinding en probeer het opnieuw."}
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    testID="retry-dismissed-assigned-rides"
+                    onPress={() => void refreshRides()}
+                    style={styles.refreshButton}
+                  >
+                    <Text style={styles.refreshText}>Opnieuw proberen</Text>
+                  </Pressable>
+                </View>
+              ) : !assignedReady ? (
+                <View style={styles.loadingBox}>
+                  <ActivityIndicator color={palette.primary} />
+                  <Text style={styles.loadingText}>Toegewezen ritten ophalen...</Text>
+                </View>
+              ) : assignedRides.length === 0 ? (
+                <View style={styles.emptyBox}>
+                  <CarFront size={36} color={palette.gray} />
+                  <Text style={styles.emptyTitle}>
+                    {assignedRidesQuery.data.length ? "Geen ritten in uw overzicht" : "Nog geen toegewezen ritten"}
+                  </Text>
+                  <Text style={styles.emptyText}>
+                    {assignedRidesQuery.data.length
+                      ? "De verwijderde ritten blijven toegewezen op MatchMyDriver."
+                      : "Zodra een rit officieel aan u is toegewezen, verschijnt deze hier."}
+                  </Text>
+                </View>
+              ) : (
+                <View style={styles.rideList}>
+                  {assignedRides.map((ride) => (
+                    <AssignedRideCard
+                      key={ride.id}
+                      ride={ride}
+                      isRemoving={removeAssignedRide.isPending && removeAssignedRide.variables?.rideId === ride.id}
+                      onRemove={() => {
+                        if (!driverId) return Promise.reject(new Error("Geen actieve chauffeurssessie."));
+                        return removeAssignedRide.mutateAsync({ driverId, rideId: ride.id });
+                      }}
+                    />
+                  ))}
+                </View>
+              )}
+            </>
+          ) : ridesQuery.isLoading ? (
             <View style={styles.loadingBox}>
               <ActivityIndicator color={palette.primary} />
               <Text style={styles.loadingText}>Ritopdrachten ophalen...</Text>
             </View>
-          ) : visibleRides.length === 0 ? (
+          ) : availableRides.length === 0 ? (
             <View style={styles.emptyBox}>
               <CarFront size={36} color={palette.gray} />
               <Text style={styles.emptyTitle}>
-                {activeRideTab === "assigned"
-                  ? "Nog geen ritten toegewezen"
-                  : "Op dit moment geen openstaande ritten"}
+                Op dit moment geen openstaande ritten
               </Text>
               <Text style={styles.emptyText}>
-                {activeRideTab === "assigned"
-                  ? "Officieel aan uw chauffeursaccount toegewezen ritten verschijnen hier. Klantcontactgegevens worden niet getoond."
-                  : "Zodra er een nieuwe ritopdracht wordt geplaatst, verschijnt deze hier en ontvangt u een melding."}
+                Zodra er een nieuwe ritopdracht wordt geplaatst, verschijnt deze hier en ontvangt u een melding.
               </Text>
             </View>
           ) : (
             <View style={styles.rideList}>
-              {visibleRides.map((ride: RideAssignment) => (
+              {availableRides.map((ride: RideAssignment) => (
                 <RideCard
                   key={ride.id}
                   ride={ride}
@@ -587,7 +682,6 @@ function RideDetailSheet({
   onClose,
 }: RideDetailSheetProps) {
   const translateY = useRef(new Animated.Value(0)).current;
-  const isAssigned = ride?.status === "assigned";
 
   useEffect(() => {
     if (!ride) {
@@ -703,12 +797,10 @@ function RideDetailSheet({
             </View>
 
             <Text style={styles.sheetTitle}>
-              {isAssigned ? "Toegewezen rit" : ride.isFixedPrice ? "Interesse tonen" : "Bod plaatsen"}
+              {ride.isFixedPrice ? "Interesse tonen" : "Bod plaatsen"}
             </Text>
             <Text style={styles.sheetSubtitle}>
-              {isAssigned
-                ? "Deze rit is officieel aan uw chauffeursaccount toegewezen. Klantcontactgegevens worden niet weergegeven."
-                : "Uw naam, e-mail en telefoonnummer worden automatisch uit uw chauffeursaccount meegestuurd."}
+              Uw naam, e-mail en telefoonnummer worden automatisch uit uw chauffeursaccount meegestuurd.
             </Text>
 
             <View style={styles.detailRouteBlock}>
@@ -770,7 +862,7 @@ function RideDetailSheet({
               ) : null}
             </View>
 
-            {!isAssigned && ride.biddingClosesAt ? (
+            {ride.biddingClosesAt ? (
               <View style={styles.sheetDeadlineRow}>
                 <Clock3 size={15} color={palette.gray} />
                 <Text style={styles.sheetDeadlineLabel}>Bieddeadline</Text>
@@ -806,7 +898,7 @@ function RideDetailSheet({
               </View>
             ) : null}
 
-            {!isAssigned && ride.notes ? (
+            {ride.notes ? (
               <View style={styles.notesBox}>
                 <View style={styles.sectionLabelRow}>
                   <Check size={14} color={palette.gray} />
@@ -844,12 +936,12 @@ function RideDetailSheet({
               </Text>
             ) : null}
 
-            {!isAssigned && ride.isFixedPrice ? (
+            {ride.isFixedPrice ? (
               <View style={styles.fixedPriceBox}>
                 <Text style={styles.fixedPriceLabel}>Vast tarief</Text>
                 <Text style={styles.fixedPriceValue}>{formatEuro(ride.fixedPrice)}</Text>
               </View>
-            ) : !isAssigned ? (
+            ) : (
               <View style={styles.bidField}>
                 <Text style={styles.bidCurrency}>€</Text>
                 <TextInput
@@ -862,36 +954,26 @@ function RideDetailSheet({
                   value={bidAmount}
                 />
               </View>
-            ) : ride.isFixedPrice ? (
-              <View style={styles.fixedPriceBox}>
-                <Text style={styles.fixedPriceLabel}>Vast tarief</Text>
-                <Text style={styles.fixedPriceValue}>{formatEuro(ride.fixedPrice)}</Text>
-              </View>
-            ) : null}
+            )}
 
-            {!isAssigned ? (
-              <TextInput
-                accessibilityLabel="Bericht aan klant"
-                multiline
-                onChangeText={setResponseMessage}
-                placeholder="Kort bericht (optioneel)"
-                placeholderTextColor={palette.textMuted}
-                style={styles.messageInput}
-                value={responseMessage}
-              />
-            ) : null}
+            <TextInput
+              accessibilityLabel="Bericht aan klant"
+              multiline
+              onChangeText={setResponseMessage}
+              placeholder="Kort bericht (optioneel)"
+              placeholderTextColor={palette.textMuted}
+              style={styles.messageInput}
+              value={responseMessage}
+            />
 
             <View style={styles.sheetActions}>
               <Pressable
                 accessibilityRole="button"
                 onPress={animateClose}
-                style={isAssigned ? styles.sheetPrimaryButton : styles.secondaryButton}
+                style={styles.secondaryButton}
               >
-                <Text style={isAssigned ? styles.sheetPrimaryText : styles.secondaryButtonText}>
-                  {isAssigned ? "Sluiten" : "Annuleren"}
-                </Text>
+                <Text style={styles.secondaryButtonText}>Annuleren</Text>
               </Pressable>
-              {!isAssigned ? (
                 <Pressable
                   accessibilityRole="button"
                   onPress={onSubmit}
@@ -910,7 +992,6 @@ function RideDetailSheet({
                     </Text>
                   )}
                 </Pressable>
-              ) : null}
             </View>
             </ScrollView>
           ) : null}

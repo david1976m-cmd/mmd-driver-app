@@ -1,4 +1,4 @@
-import type { ApiErrorPayload, BidRequest, BidResult, Driver, DriverSession, RideAssignment } from "@/types/matchmydriver";
+import type { ApiErrorPayload, AssignedRideSummary, BidRequest, BidResult, Driver, DriverSession, RideAssignment } from "@/types/matchmydriver";
 
 const API_BASE_URL = (
   process.env.EXPO_PUBLIC_API_BASE_URL ?? "https://matchmydriver.com"
@@ -17,6 +17,7 @@ const endpointCandidates = {
    "/wp-json/mmd/v1/driver/rides",
    "/api/driver/rides",
  ],
+ assignedRides: ["/api/driver/assigned-rides"],
  bid: (rideId: string): string[] => [
    `/api/rides/${rideId}/bid`,
    `/wp-json/matchmydriver/v1/driver/rides/${rideId}/bid`,
@@ -277,8 +278,6 @@ type RawRide = Partial<RideAssignment> & {
  has_responded?: boolean | number | string;
  responded?: boolean | number | string;
  urgent?: boolean | number | string;
- assignment_status?: string;
- is_assigned?: boolean | number | string;
 };
 
 type LoginPayload = RawDriver & {
@@ -352,12 +351,6 @@ function toStringArray(value: unknown): string[] | undefined {
 function toRide(raw: RawRide): RideAssignment {
  const fixedPrice = toNumber(raw.fixedPrice ?? raw.fixed_price ?? raw.price);
  const rawId = raw.id ?? raw.ride_id ?? raw.opdracht_id ?? raw.reference;
- const rawStatus = (raw.assignment_status ?? raw.status ?? "open").trim().toLowerCase();
- const status = toBool(raw.is_assigned) || rawStatus === "assigned" || rawStatus === "toegewezen"
-   ? "assigned"
-   : rawStatus === "closingsoon" || rawStatus === "closing_soon"
-     ? "closingSoon"
-     : rawStatus;
 
  // Combine ride_date + ride_time (e.g. "2026-07-12" + "14:00") into a
  // single datetime string; fall back to legacy aliases if present.
@@ -401,7 +394,7 @@ function toRide(raw: RawRide): RideAssignment {
    luggageItems: toStringArray(raw.luggageItems ?? raw.luggage ?? raw.luggage_items ?? raw.luggage_details ?? raw.baggage),
    noLuggage: toBool(raw.noLuggage ?? raw.no_luggage),
    notes: raw.notes ?? undefined,
-   status,
+   status: raw.status ?? "open",
    bidsCount: raw.bidsCount ?? raw.bids_count,
    responseDeadline: raw.responseDeadline ?? raw.deadline,
    alreadyResponded: toBool(raw.alreadyResponded ?? raw.has_responded ?? raw.responded ?? raw.already_responded),
@@ -411,6 +404,23 @@ function toRide(raw: RawRide): RideAssignment {
    biddingClosesAt: raw.biddingClosesAt ?? raw.bidding_closes_at ?? raw.responseDeadline ?? raw.deadline,
    createdAt: raw.createdAt ?? raw.created_at ?? raw.published_at ?? raw.posted_at,
  };
+}
+
+function toAssignedRideSummary(raw: RawRide): AssignedRideSummary {
+  const rawId = raw.id ?? raw.ride_id ?? raw.opdracht_id ?? raw.assignment_number ?? raw.reference;
+  const reference = raw.reference ?? raw.assignment_number ?? (rawId ? `RA-${String(rawId)}` : "Rit");
+  const datePart = raw.ride_date ?? raw.date;
+  const timePart = raw.ride_time ?? raw.time;
+  const combinedDateTime = datePart && timePart ? `${datePart}T${timePart}` : datePart ?? timePart;
+  // Explicit allowlist, never copy customer details, notes or arbitrary API fields.
+  return {
+    id: String(rawId ?? reference),
+    reference,
+    pickupAddress: raw.pickupAddress ?? raw.pickup_address ?? raw.pickup_location ?? raw.pickup ?? raw.from ?? "Vertreklocatie onbekend",
+    destinationAddress: raw.destinationAddress ?? raw.destination_address ?? raw.dropoff_location ?? raw.destination ?? raw.to ?? "Bestemming onbekend",
+    pickupAt: raw.pickupAt ?? raw.pickup_at ?? combinedDateTime,
+    passengerCount: toNumber(raw.passengerCount ?? raw.passengers),
+  };
 }
 
 export const MatchMyDriverApi = {
@@ -427,6 +437,13 @@ export const MatchMyDriverApi = {
    const payload = await requestFirst<RidesPayload | RawRide[]>(endpointCandidates.rides, { token });
    const rawRides = Array.isArray(payload) ? payload : payload.data ?? payload.rides ?? payload.assignments ?? [];
    return rawRides.map(toRide);
+ },
+
+ async getAssignedRides(token: string): Promise<AssignedRideSummary[]> {
+   const payload = await requestFirst<RidesPayload | RawRide[]>(endpointCandidates.assignedRides, { token });
+   const rawRides = Array.isArray(payload) ? payload : payload.data ?? payload.rides ?? payload.assignments;
+   if (!Array.isArray(rawRides)) throw new Error("Ongeldig antwoord voor toegewezen ritten.");
+   return rawRides.map(toAssignedRideSummary);
  },
 
  async bidOnRide(token: string, rideId: string, bid: BidRequest): Promise<BidResult> {

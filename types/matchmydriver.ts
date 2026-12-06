@@ -33,7 +33,7 @@ luggageCount?: number;
 luggageItems?: string[];
 noLuggage?: boolean;
 notes?: string;
-status: string;
+status: "open" | "closingSoon" | "responded" | "closed";
 bidsCount?: number;
 responseDeadline?: string;
 alreadyResponded: boolean;
@@ -42,6 +42,15 @@ isStudentTransport: boolean;
 preferences?: string[];
 biddingClosesAt?: string;
 createdAt?: string;
+};
+
+export type AssignedRideSummary = {
+  id: string;
+  reference: string;
+  pickupAddress: string;
+  destinationAddress: string;
+  pickupAt?: string;
+  passengerCount?: number;
 };
 
 export type BidRequest = {
