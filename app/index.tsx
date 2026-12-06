@@ -553,7 +553,6 @@ function RideDetailSheet({
       duration: 200,
     }).start(({ finished }) => {
       if (finished) onClose();
-      translateY.setValue(0);
     });
   }, [onClose, translateY]);
 
@@ -973,7 +972,6 @@ function ProfileSheet({
       duration: 200,
     }).start(({ finished }) => {
       if (finished) onClose();
-      translateY.setValue(0);
     });
   }, [onClose, translateY]);
 
