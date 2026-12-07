@@ -42,6 +42,7 @@ import {
   Text,
   TextInput,
   View,
+  useWindowDimensions,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
@@ -642,8 +643,7 @@ function MarketplaceScreen({
           onClose={() => setConfirmation(null)}
         />
 
-        <ProfileSheet
-          visible={profileVisible}
+        {profileVisible ? <ProfileSheet
           name={session?.driver.name ?? "Chauffeur"}
           email={session?.driver.email ?? ""}
           phone={session?.driver.phone}
@@ -654,7 +654,7 @@ function MarketplaceScreen({
           retryPushRegistration={retryPushRegistration}
           onLogout={onLogout}
           onClose={() => setProfileVisible(false)}
-        />
+        /> : null}
       </SafeAreaView>
     </View>
   );
@@ -1067,7 +1067,6 @@ function ConfirmationOverlay({ confirmation, onClose }: ConfirmationOverlayProps
 }
 
 type ProfileSheetProps = {
-  visible: boolean;
   name: string;
   email: string;
   phone?: string;
@@ -1081,7 +1080,6 @@ type ProfileSheetProps = {
 };
 
 function ProfileSheet({
-  visible,
   name,
   email,
   phone,
@@ -1104,47 +1102,36 @@ function ProfileSheet({
 
   const translateY = useRef(new Animated.Value(0)).current;
   const scrollY = useRef(0);
+  const isDismissing = useRef(false);
+  const { height: windowHeight } = useWindowDimensions();
 
+  // Unmount the entire sheet on close. Never reset a visible native modal
+  // while its separate Android window is still being removed.
   useEffect(() => {
-    if (!visible) {
-      translateY.setValue(0);
-      return;
-    }
-
-    translateY.setValue(900);
-    Animated.spring(translateY, {
-      toValue: 0,
-      useNativeDriver: true,
-      friction: 8,
-      tension: 40,
-    }).start();
-  }, [translateY, visible]);
+    isDismissing.current = false;
+    return () => {
+      isDismissing.current = true;
+      translateY.stopAnimation();
+    };
+  }, [translateY]);
 
   const resetPosition = useCallback(() => {
     Animated.spring(translateY, {
       toValue: 0,
-      useNativeDriver: true,
+      useNativeDriver: false,
       friction: 8,
       tension: 40,
     }).start();
   }, [translateY]);
 
-  const animateClose = useCallback(() => {
-    Animated.timing(translateY, {
-      toValue: 900,
-      useNativeDriver: true,
-      duration: 200,
-    }).start(({ finished }) => {
-      if (finished) onClose();
-    });
-  }, [onClose, translateY]);
-
   const onGestureEvent = useCallback(
     (event: PanGestureHandlerGestureEvent) => {
+      if (isDismissing.current) return;
+
       const { translationY } = event.nativeEvent;
       // Only allow dragging down; ignore upward swipes.
-      if (translationY > 0 && scrollY.current <= 0) {
-        translateY.setValue(translationY);
+      if (scrollY.current <= 0) {
+        translateY.setValue(Math.max(0, translationY));
       }
     },
     [translateY],
@@ -1153,23 +1140,40 @@ function ProfileSheet({
   const onHandlerStateChange = useCallback(
     (event: PanGestureHandlerStateChangeEvent) => {
       const { state, translationY, velocityY } = event.nativeEvent;
-      if (state === State.CANCELLED || state === State.FAILED) {
-        resetPosition();
+      if (state === State.BEGAN) {
+        if (!isDismissing.current) translateY.stopAnimation();
         return;
       }
-      if (state !== State.END) return;
+      if (state !== State.END) {
+        if (
+          !isDismissing.current &&
+          (state === State.CANCELLED || state === State.FAILED)
+        ) {
+          resetPosition();
+        }
+        return;
+      }
+      if (isDismissing.current) return;
 
       const dismissThreshold = 120;
       const velocityThreshold = 500;
-      const shouldDismiss = translationY > dismissThreshold || velocityY > velocityThreshold;
+      const shouldDismiss = translationY > 0 &&
+        (translationY > dismissThreshold || velocityY > velocityThreshold);
 
       if (shouldDismiss && scrollY.current <= 0) {
-        animateClose();
+        isDismissing.current = true;
+        Animated.timing(translateY, {
+          toValue: windowHeight,
+          useNativeDriver: false,
+          duration: 200,
+        }).start(({ finished }) => {
+          if (finished) onClose();
+        });
       } else {
         resetPosition();
       }
     },
-    [animateClose, resetPosition],
+    [onClose, resetPosition, translateY, windowHeight],
   );
 
   const pushStateLabel = useMemo(() => {
@@ -1205,9 +1209,14 @@ function ProfileSheet({
   }, [pushState]);
 
   return (
-    <Modal animationType="none" transparent visible={visible} onRequestClose={animateClose}>
-      <GestureHandlerRootView style={styles.rideDetailModalRoot}>
-        <Pressable style={styles.rideDetailModalBackdrop} onPress={animateClose} />
+    <Modal animationType="none" transparent visible onRequestClose={onClose}>
+      <GestureHandlerRootView style={styles.profileGestureRoot}>
+        <Pressable
+          accessibilityLabel="Profiel sluiten"
+          style={styles.profileBackdrop}
+          onPress={onClose}
+          testID="profile-backdrop"
+        />
         <PanGestureHandler
           onGestureEvent={onGestureEvent}
           onHandlerStateChange={onHandlerStateChange}
@@ -1224,6 +1233,8 @@ function ProfileSheet({
             <ScrollView
               contentContainerStyle={styles.profileScrollContent}
               showsVerticalScrollIndicator={false}
+              bounces={false}
+              overScrollMode="never"
               onScroll={(event) => {
                 scrollY.current = event.nativeEvent.contentOffset.y;
               }}
@@ -1631,6 +1642,15 @@ const styles = StyleSheet.create({
   },
   emptyTitle: { color: palette.text, fontSize: 17, fontWeight: "700", textAlign: "center" },
   emptyText: { color: palette.gray, textAlign: "center", lineHeight: 21, fontSize: 14, fontWeight: "500" },
+  profileGestureRoot: { flex: 1, justifyContent: "flex-end" },
+  profileBackdrop: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: "rgba(15,23,42,0.45)",
+  },
   rideDetailModalRoot: { flex: 1, justifyContent: "flex-end" },
   rideDetailModalBackdrop: {
     position: "absolute",

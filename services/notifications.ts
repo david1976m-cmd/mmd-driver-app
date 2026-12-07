@@ -3,6 +3,9 @@ import * as Device from "expo-device";
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 
+import { ANDROID_CHANNEL_ID, type RideAlertPreferences } from "@/services/notificationPreferences";
+export { ANDROID_CHANNEL_ID } from "@/services/notificationPreferences";
+
 // Firebase native module — injected by the google-services.json plugin.
 // On Android, this gives access to the raw FCM device token which we send
 // directly to the backend for Workload Identity Federation push delivery.
@@ -13,12 +16,8 @@ const FirebaseMessaging: any =
 
 const ANDROID_CHANNEL_RETRY_DELAY_MS = 500;
 const ANDROID_CHANNEL_MAX_RETRIES = 3;
-export const ANDROID_CHANNEL_ID = "new-rides";
 
-export type NotificationBehavior = {
-  soundEnabled: boolean;
-  vibrationEnabled: boolean;
-};
+export type NotificationBehavior = RideAlertPreferences;
 
 let currentBehavior: NotificationBehavior = {
   soundEnabled: true,
@@ -44,27 +43,29 @@ function registerNotificationHandler(): void {
 }
 
 /**
- * Creates/updates the Android notification channel matching the current
- * vibration preference. Must be called after the React Native bridge is
- * ready (i.e. from a component effect or an event handler), NOT at
- * module-load time — calling it during bundle evaluation can crash the app
- * on Android with the new architecture enabled.
+ * Creates the Android notification channel matching the selected sound and
+ * vibration behavior. Must be called after the React Native bridge is ready
+ * (i.e. from a component effect or an event handler), NOT at module-load time.
  *
  * Errors are swallowed: if the channel cannot be created (e.g. the native
  * module is not ready yet), the app keeps running and push registration
  * will continue with the default channel configured by expo-notifications.
  */
-export async function ensureNotificationChannel(): Promise<void> {
+export async function ensureNotificationChannel(options: {
+  channelId?: string;
+  behavior?: NotificationBehavior;
+} = {}): Promise<void> {
   if (Platform.OS !== "android") return;
 
+  const behavior = options.behavior ?? currentBehavior;
   for (let attempt = 1; attempt <= ANDROID_CHANNEL_MAX_RETRIES; attempt++) {
     try {
-      await Notifications.setNotificationChannelAsync(ANDROID_CHANNEL_ID, {
+      await Notifications.setNotificationChannelAsync(options.channelId ?? ANDROID_CHANNEL_ID, {
         name: "Nieuwe ritopdrachten",
         importance: Notifications.AndroidImportance.MAX,
-        sound: "default",
-        enableVibrate: true,
-        vibrationPattern: currentBehavior.vibrationEnabled ? [0, 180, 120, 180] : undefined,
+        sound: behavior.soundEnabled ? "default" : null,
+        enableVibrate: behavior.vibrationEnabled,
+        vibrationPattern: behavior.vibrationEnabled ? [0, 180, 120, 180] : undefined,
         lightColor: "#3b82f6",
       });
       return;

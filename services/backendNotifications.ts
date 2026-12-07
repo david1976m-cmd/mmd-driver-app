@@ -156,8 +156,9 @@ export async function registerAllDriverAliases(
 
   // Register under driver_number alias WITHOUT polling. The alias only
   // stores the push token so that if MMD sends a webhook keyed by
-  // driver_number, the DO can forward the ride to the primary DO which
-  // handles dedup and pushes. This prevents duplicate pushes.
+  // driver_number, the DO can forward the ride to the primary DO. This
+  // prevents a second poller; the hosted primary DO must still deduplicate
+  // webhook and polling events for the same assignment before sending a push.
   const aliases: BackendResult[] = [];
   if (driverNumber && driverNumber !== driverId) {
     console.log(`[BackendNotifications] registering alias driverNumber=${driverNumber} (no polling, primary=${driverId})`);

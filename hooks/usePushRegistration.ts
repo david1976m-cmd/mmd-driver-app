@@ -22,6 +22,10 @@ import {
   registerBackgroundRidesTask,
   unregisterBackgroundRidesTask,
 } from "@/services/backgroundRidesTask";
+import {
+  clearBackendRideAlertDriver,
+  setBackendRideAlertDriver,
+} from "@/services/rideNotificationPolicy";
 import { clearLastPushToken, getLastPushToken, saveLastPushToken } from "@/services/pushTokenStore";
 import type { DriverSession } from "@/types/matchmydriver";
 
@@ -100,11 +104,17 @@ export function usePushRegistration(session: DriverSession | null): PushRegistra
       }
 
       if (!pushEnabled) {
+        const lastToken = await getLastPushToken().catch(() => null);
+        if (!lastToken) {
+          await clearBackendRideAlertDriver(session.driver.id).catch(() => undefined);
+        }
         try {
-          const lastToken = await getLastPushToken();
           if (lastToken) {
-            await unregisterFromBackendNotifications(session.driver.id, session.driver.driverNumber);
-            await clearLastPushToken();
+            const result = await unregisterFromBackendNotifications(session.driver.id, session.driver.driverNumber);
+            if (result.ok) {
+              await clearLastPushToken();
+              await clearBackendRideAlertDriver(session.driver.id);
+            }
           }
         } catch {
           // Unregister is best-effort; the token remains stored for a retry.
@@ -215,6 +225,7 @@ export function usePushRegistration(session: DriverSession | null): PushRegistra
             scheduleRetry();
             return;
           }
+          await setBackendRideAlertDriver(session.driver.id);
           await saveLastPushToken(pushToken);
         } else {
           console.log("[PushRegistration] token unchanged, re-registering to arm poller");
@@ -236,6 +247,7 @@ export function usePushRegistration(session: DriverSession | null): PushRegistra
             scheduleRetry();
             return;
           }
+          await setBackendRideAlertDriver(session.driver.id);
         }
 
         // Check the backend status — but DON'T fail if polling is false yet.
@@ -247,6 +259,7 @@ export function usePushRegistration(session: DriverSession | null): PushRegistra
         console.log("[PushRegistration] backend status:", JSON.stringify(status));
 
         if (status.registered) {
+          await setBackendRideAlertDriver(session.driver.id);
           // Registration succeeded — consider it a success even if the first
           // poll hasn't completed yet (polling flag may lag by a few seconds).
           if (isMounted) {
@@ -264,6 +277,9 @@ export function usePushRegistration(session: DriverSession | null): PushRegistra
               fcmDeviceToken,
             );
             console.log("[PushRegistration] re-arm attempt result:", JSON.stringify(primary));
+            if (!primary.ok) {
+              console.warn("[PushRegistration] backend re-arm failed; keeping existing push ownership:", primary.error);
+            }
           }
         } else {
           console.warn("[PushRegistration] ✗ not registered, retrying");
@@ -274,9 +290,12 @@ export function usePushRegistration(session: DriverSession | null): PushRegistra
             pushToken,
             fcmDeviceToken,
           );
-          if (primary.ok && isMounted) {
-            setState("registered");
-            setErrorDetail(null);
+          if (primary.ok) {
+            await setBackendRideAlertDriver(session.driver.id);
+            if (isMounted) {
+              setState("registered");
+              setErrorDetail(null);
+            }
           } else if (isMounted) {
             setState("failed");
             setErrorDetail(`Backend niet actief: ${primary.error ?? "onbekende fout"}`);
